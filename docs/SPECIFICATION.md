@@ -19,7 +19,7 @@ Related documents:
 
 | Version | Changes |
 |---|---|
-| 0.12 | **Movement details** (§4.4): reversing mid-move is instant, the newest input wins (a newer turn replaces the buffered one, a reversal clears it), a blocked buffered turn stops the player, and releasing the keys finishes the current step. |
+| 0.12 | **Movement details** (§4.4): reversing mid-move is instant, the newest input wins (a newer turn replaces the buffered one, a reversal clears it), a blocked buffered turn stops the player, releasing the keys finishes the current step, and on a tile the next step is decided every tick from the current input (a released key never moves the player further). |
 | 0.11 | **Product analytics** in four layers (§8, [Events §12](./EVENTS-AND-MESSAGING.md#12-product-analytics)): cookieless Umami from the live URL, funnel counters in Prometheus, an own event pipeline into BigQuery, and consent-gated heatmaps only on demand. No consent banner for the first three; all data stays in the EU. |
 | 0.10 | New **Solo mode** (§4.9): one player against the aliens, for when few players are online. Single round, never rated, open to guests; survive the 3 minutes to win, and the score is the number of aliens killed. Difficulty sets the alien count (2 / 4 / 6). "PvE-only modes" leaves the non-goals; co-op stays out. Registered players' solo runs are stored ([DATABASE 0.4](./DATABASE.md)). New acceptance criterion 17. |
 | 0.9 | **Ranked is 1-vs-1 only**, best-of-3, for registered players only. Rating uses standard two-player ELO (§5.4.3), replacing the pairwise multiplayer method. **Unrated matches (2–4 players) are a single round.** The waiting room starts a match with a **15 s all-ready countdown** instead of a host Start button (§5.2). Registration asks for the password twice. **Touch controls** (virtual joystick + bomb button) move into v1. **Arena size** is a setting: Small 15×15, Medium 17×17, Large 21×21, defaulting to the player count; Ranked is always Small (§4.1). |
@@ -217,6 +217,7 @@ Legend: # hard wall   + soft wall (random)   . empty   1-4 spawn
 - **The newest input wins:** a newer perpendicular direction replaces the buffered one, and a reversal clears the buffer. An earlier tap never takes effect after a later one.
 - If the buffered direction is blocked on arrival, the player stops on that tile (a command carries only one direction, so there is no "keep going straight" fallback).
 - Releasing all keys mid-move finishes the step to the next tile; players always come to rest on a tile.
+- **On a tile, the next step is decided every tick from that tick's input:** the held direction, otherwise a turn tapped during the previous step. With neither, the player stands still, so a released key never moves them further. A player standing on a tile faces the last direction chosen, even a blocked one.
 
 ### 4.5 Bombs
 

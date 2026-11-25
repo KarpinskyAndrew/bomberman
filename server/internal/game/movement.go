@@ -17,9 +17,9 @@ const TicksPerTile = 9
 // Player is the movement part of a player.
 type Player struct {
 	Pos      Point // the tile the current step started from
-	Dir      Dir   // direction of the current step; DirNone when standing still
-	Progress int   // ticks into the current step, 0..TicksPerTile-1
-	Buffered Dir   // a turn pressed mid-step, applied on reaching the next tile
+	Dir      Dir   // direction of the current step; on a tile, the way the player faces
+	Progress int   // ticks into the current step, 0..TicksPerTile-1; 0 = standing on Pos
+	Buffered Dir   // a turn pressed mid-step, used on the first tick on the next tile
 }
 
 // Opposite returns the reverse direction; DirNone stays DirNone.
@@ -76,17 +76,20 @@ func (p Player) Tile() Point {
 // (DirNone when no key is held). The rules are in SPEC §4.4.
 func stepMovement(g *Grid, p *Player, held Dir) {
 	if p.Progress == 0 {
-		// On a tile: choose the step to take. With no key held, a step chosen
-		// on arrival (p.Dir) still goes ahead.
+		// On a tile: decide from this tick's input. The held key wins,
+		// else a turn tapped during the last step; no input, no step.
 		next := held
 		if next == DirNone {
-			next = p.Dir
+			next = p.Buffered
 		}
-		if next == DirNone || !g.Walkable(p.Pos.Next(next)) {
-			p.Dir = DirNone
+		p.Buffered = DirNone
+		if next == DirNone {
 			return
 		}
-		p.Dir = next
+		p.Dir = next // face the chosen way, even if it is blocked
+		if !g.Walkable(p.Pos.Next(next)) {
+			return
+		}
 	} else {
 		// Between tiles: the newest input wins.
 		switch held {
@@ -111,18 +114,8 @@ func stepMovement(g *Grid, p *Player, held Dir) {
 		return
 	}
 
-	// Arrived on the next tile: choose the following step now, so a snapshot
-	// shows the player still moving while a key is held.
+	// Arrived on the next tile. The next step is decided on the next tick,
+	// from that tick's input.
 	p.Pos = p.Pos.Next(p.Dir)
 	p.Progress = 0
-	next := held
-	if next == DirNone {
-		next = p.Buffered
-	}
-	p.Buffered = DirNone
-	if next != DirNone && g.Walkable(p.Pos.Next(next)) {
-		p.Dir = next
-	} else {
-		p.Dir = DirNone
-	}
 }

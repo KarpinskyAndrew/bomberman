@@ -150,10 +150,18 @@ func TestStepMovement(t *testing.T) {
 			want:  Player{Pos: Point{1, 1}, Dir: Right, Progress: 4},
 		},
 		{
-			name:  "goes right one tile and keeps going while the key is held",
+			// Dir stays Right on the new tile: standing on a tile, it is the
+			// direction the player faces.
+			name:  "goes right one tile in 9 ticks",
 			start: Player{Pos: Point{1, 1}},
 			held:  hold(Right, TicksPerTile),
 			want:  Player{Pos: Point{2, 1}, Dir: Right},
+		},
+		{
+			name:  "keeps walking while the key is held",
+			start: Player{Pos: Point{1, 1}},
+			held:  hold(Right, TicksPerTile+1),
+			want:  Player{Pos: Point{2, 1}, Dir: Right, Progress: 1},
 		},
 		{
 			name:  "goes down one tile",
@@ -174,34 +182,44 @@ func TestStepMovement(t *testing.T) {
 			want:  Player{Pos: Point{3, 2}, Dir: Up},
 		},
 		{
+			// 2 tiles in 18 ticks, then the border wall at (4,1) blocks:
+			// the player stays on (3,1), facing the wall.
 			name:  "walks tile after tile and stops in front of the wall",
 			start: Player{Pos: Point{1, 1}},
-			held:  hold(Right, 2*TicksPerTile),
-			want:  Player{Pos: Point{3, 1}},
+			held:  hold(Right, 3*TicksPerTile),
+			want:  Player{Pos: Point{3, 1}, Dir: Right},
 		},
 		{
 			name:  "releasing the key mid-step finishes the step",
 			start: Player{Pos: Point{1, 1}},
 			held:  then(hold(Right, 1), hold(DirNone, TicksPerTile-1)),
-			want:  Player{Pos: Point{2, 1}},
+			want:  Player{Pos: Point{2, 1}, Dir: Right},
 		},
 		{
+			// The decision is made on the tile, every tick: no key, no step.
+			name:  "releasing the key on a tile stops the player",
+			start: Player{Pos: Point{1, 1}},
+			held:  then(hold(Right, TicksPerTile), hold(DirNone, 3)),
+			want:  Player{Pos: Point{2, 1}, Dir: Right},
+		},
+		{
+			// A blocked key still turns the player to face that way.
 			name:  "the hard wall on the border blocks",
 			start: Player{Pos: Point{1, 1}},
 			held:  hold(Up, TicksPerTile),
-			want:  Player{Pos: Point{1, 1}},
+			want:  Player{Pos: Point{1, 1}, Dir: Up},
 		},
 		{
 			name:  "a pillar blocks",
 			start: Player{Pos: Point{1, 2}},
 			held:  hold(Right, TicksPerTile),
-			want:  Player{Pos: Point{1, 2}},
+			want:  Player{Pos: Point{1, 2}, Dir: Right},
 		},
 		{
 			name:  "a soft wall blocks",
 			start: Player{Pos: Point{1, 2}},
 			held:  hold(Down, TicksPerTile),
-			want:  Player{Pos: Point{1, 2}},
+			want:  Player{Pos: Point{1, 2}, Dir: Down},
 		},
 		{
 			// Reversing flips the step so it starts from the tile ahead:
@@ -216,7 +234,7 @@ func TestStepMovement(t *testing.T) {
 			name:  "after reversing, as many ticks back return the player to the start",
 			start: Player{Pos: Point{1, 1}},
 			held:  then(hold(Right, 4), hold(Left, 4)),
-			want:  Player{Pos: Point{1, 1}},
+			want:  Player{Pos: Point{1, 1}, Dir: Left},
 		},
 		{
 			// On a tile (Progress 0) there is nothing to flip: 9 - 0 = 9 is
@@ -241,55 +259,61 @@ func TestStepMovement(t *testing.T) {
 			want:  Player{Pos: Point{2, 1}, Dir: Right, Progress: 5, Buffered: Down},
 		},
 		{
+			// Arrival at (3,1) on tick 9 only moves Pos; the buffered Down
+			// waits there and is used on tick 10, the first tick on the tile.
 			name:  "a perpendicular turn waits for the next tile",
 			start: Player{Pos: Point{2, 1}},
-			held:  then(hold(Right, 4), hold(Down, 5)),
-			want:  Player{Pos: Point{3, 1}, Dir: Down},
+			held:  then(hold(Right, 4), hold(Down, 6)),
+			want:  Player{Pos: Point{3, 1}, Dir: Down, Progress: 1},
 		},
 		{
-			name:  "a turn tapped and released mid-step is still taken on arrival",
+			name:  "on arrival the buffered turn is kept until the next tick",
 			start: Player{Pos: Point{2, 1}},
 			held:  then(hold(Right, 4), hold(Down, 1), hold(DirNone, 4)),
-			want:  Player{Pos: Point{3, 1}, Dir: Down},
+			want:  Player{Pos: Point{3, 1}, Dir: Right, Buffered: Down},
 		},
 		{
-			// The pillar at (2,2) blocks the buffered turn on arrival at (2,1).
-			// A command carries only the latest key, so the server cannot know
-			// Right is still held: a blocked turn stops the player, and they
-			// stay while Down is still blocked.
-			name:  "a blocked buffered turn stops the player",
+			// A tap is a deliberate input, so it is taken even with no key held.
+			name:  "a turn tapped and released mid-step is still taken on the next tile",
+			start: Player{Pos: Point{2, 1}},
+			held:  then(hold(Right, 4), hold(Down, 1), hold(DirNone, 5)),
+			want:  Player{Pos: Point{3, 1}, Dir: Down, Progress: 1},
+		},
+		{
+			// The pillar at (2,2) blocks Down on (2,1). A command carries only
+			// the latest key, so the server cannot know Right is still held:
+			// a blocked turn stops the player, and they stay while Down is held.
+			name:  "a blocked turn stops the player",
 			start: Player{Pos: Point{1, 1}},
 			held:  then(hold(Right, 4), hold(Down, 5+TicksPerTile)),
-			want:  Player{Pos: Point{2, 1}},
+			want:  Player{Pos: Point{2, 1}, Dir: Down},
 		},
-
+		{
+			// A blocked tap is used up, so it does not fire later.
+			name:  "a blocked tapped turn is dropped",
+			start: Player{Pos: Point{1, 1}},
+			held:  then(hold(Right, 4), hold(Down, 1), hold(DirNone, 4+TicksPerTile)),
+			want:  Player{Pos: Point{2, 1}, Dir: Down},
+		},
 		{
 			name:  "a reversal cancels a buffered turn",
 			start: Player{Pos: Point{3, 1}},
-			held:  then(hold(Left, 4), hold(Up, 1), hold(Right, 1), hold(DirNone, 4)),
-			want:  Player{Pos: Point{3, 1}},
+			held:  then(hold(Left, 4), hold(Up, 1), hold(Right, 1), hold(DirNone, 5)),
+			want:  Player{Pos: Point{3, 1}, Dir: Right},
 		},
 		{
 			name:  "the newest perpendicular tap replaces the buffered one",
 			start: Player{Pos: Point{2, 1}},
-			held:  then(hold(Right, 3), hold(Up, 1), hold(Down, 1), hold(DirNone, 4)),
-			want:  Player{Pos: Point{3, 1}, Dir: Down},
+			held:  then(hold(Right, 3), hold(Up, 1), hold(Down, 1), hold(DirNone, 5)),
+			want:  Player{Pos: Point{3, 1}, Dir: Down, Progress: 1},
 		},
 		{
 			// Holding Right again is newer than the Down tap, so it wins:
-			// on arrival at (3,1) Right is blocked by the border and the player stops.
+			// on (3,1) Right is blocked by the border and the player stops.
 			name:  "holding the current direction again replaces a buffered turn",
 			start: Player{Pos: Point{2, 1}},
-			held:  then(hold(Right, 4), hold(Down, 1), hold(Right, 4)),
-			want:  Player{Pos: Point{3, 1}},
-		},
-		{
-			// On arrival the next step was already chosen (Dir is set),
-			// so releasing the key now finishes that step like any other.
-			name:  "a step chosen on arrival continues after the key is released",
-			start: Player{Pos: Point{1, 1}, Dir: Right},
-			held:  hold(DirNone, 1),
-			want:  Player{Pos: Point{1, 1}, Dir: Right, Progress: 1},
+			held:  then(hold(Right, 4), hold(Down, 1), hold(Right, 5)),
+			want:  Player{Pos: Point{3, 1}, Dir: Right},
 		},
 	}
 
