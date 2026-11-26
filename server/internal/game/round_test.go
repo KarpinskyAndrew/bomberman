@@ -9,7 +9,7 @@ import (
 // newTestRound starts a round on spawningTestMap (5×5, all four corners free)
 // and joins the given slots. On this map the spawns are
 // slot 0 (1,1), slot 1 (3,3), slot 2 (3,1), slot 3 (1,3).
-func newTestRound(t *testing.T, slots ...int) *Round {
+func newTestRound(t testing.TB, slots ...int) *Round {
 	t.Helper()
 	grid, err := ParseGrid(spawningTestMap)
 	require.NoError(t, err)
@@ -169,4 +169,39 @@ func TestLeave_EmptySlotIsHarmless(t *testing.T) {
 	round.Leave(2) // nobody is in slot 2
 
 	require.Equal(t, before, *round)
+}
+
+func TestStep_DoesNotAllocate(t *testing.T) {
+	round := newTestRound(t, 0, 1, 2, 3)
+	dirs := [...]Dir{Right, Down, Left, Up, DirNone}
+	var cmds [MaxPlayers]Command
+	tick := 0
+
+	allocs := testing.AllocsPerRun(10000, func() {
+		// Change the keys now and then, so the runs go through starting,
+		// turning, reversing and stopping, not just standing against a wall.
+		for slot := range MaxPlayers {
+			cmds[slot].Dir = dirs[(tick/7+slot)%len(dirs)]
+		}
+		tick++
+		round.Step(&cmds)
+	})
+
+	require.Zero(t, allocs, "Step must not allocate")
+}
+
+func BenchmarkStep(b *testing.B) {
+	round := newTestRound(b, 0, 1, 2, 3)
+	dirs := [...]Dir{Right, Down, Left, Up, DirNone}
+	var cmds [MaxPlayers]Command
+	tick := 0
+
+	b.ReportAllocs()
+	for b.Loop() {
+		for slot := range MaxPlayers {
+			cmds[slot].Dir = dirs[(tick/7+slot)%len(dirs)]
+		}
+		tick++
+		round.Step(&cmds)
+	}
 }
