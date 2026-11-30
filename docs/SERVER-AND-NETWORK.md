@@ -306,14 +306,14 @@ type Conn interface {
 
 ## 5. Binary Protocol
 
-- All binary frames are **little-endian**. The first byte is the message type.
+- All binary frames are **little-endian**. The first byte is the message type. Its top bit gives the direction: `0x01`–`0x7F` client → server, `0x80`–`0xFF` server → client, and `0x00` is never used. Byte-level details are in [`/protocol/PROTOCOL.md`](../protocol/PROTOCOL.md).
 - **Protocol version** is sent in `AUTH`. On a mismatch the server closes the connection with code 4001 ("client outdated"), and the client reloads.
 
 ### 5.1 Client → Server (binary)
 
 | Type | Name | Layout | Size |
 |---|---|---|---|
-| `0x01` | `CMD` | `u8 count(1–3)`, then `count` × { `u32 seq`, `u8 bits` }, newest first | 6–16 B |
+| `0x01` | `CMD` | `u8 count(1–3)`, then `count` × { `u32 seq`, `u8 bits` }, newest first | 7–17 B (incl. the type byte) |
 | `0x02` | `PING` | `u32 clientTimeMs` | 5 B |
 
 `bits` layout:
@@ -343,7 +343,8 @@ The client sends **one `CMD` per client tick (60 Hz)**. On WebSocket `count = 1`
 ```
 u8 nPlayers
   per player (10 B): u8 slot, u8 x, u8 y, u8 dirMoving (dir 3 bits | moving 1 bit),
-                     u8 progress (0–255), u8 hp, u8 range, u8 bombCap,
+                     u8 progress (raw ticks into the step, 0..TicksPerTile−1),
+                     u8 hp, u8 range, u8 bombCap,
                      u8 bombsActive, u8 flags (alive, invuln, connected, ...)
 u8 nAliens
   per alien (8 B):   u16 id, u8 type, u8 x, u8 y, u8 dirMoving, u8 progress, u8 hpFlags
@@ -386,7 +387,7 @@ u8 nAliens
 |---|---|---|
 | Down: snapshot frames | ~120 B × 30/s | ≈ 190 B × 30 ≈ **5.7 KB/s** |
 | Down: event frames | ~20 B × ~10/s | ≈ **0.9 KB/s** |
-| Up: commands | 6 B × 60/s | ≈ 80 B × 60 ≈ **4.8 KB/s** |
+| Up: commands | 7 B × 60/s | ≈ 80 B × 60 ≈ **4.8 KB/s** |
 
 - That is under 100 kbit/s in each direction, which works on any connection, including mobile tethering.
 - Egress cost per player-hour is ≈ 24 MB.
