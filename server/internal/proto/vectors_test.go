@@ -30,6 +30,22 @@ type cmdVectorFile struct {
 	Invalid []cmdVector `json:"invalid"`
 }
 
+// tickVector is one entry of tick.json (PROTOCOL.md §5). The player keys
+// ("slot", "ackSeq", "bombsActive", …) match PlayerSnap's and Tick's
+// fields case-insensitively, so PlayerSnap needs no JSON tags.
+type tickVector struct {
+	Name    string       `json:"name"`
+	Hex     string       `json:"hex"`
+	Tick    uint32       `json:"tick"`
+	AckSeq  uint32       `json:"ackSeq"`
+	Players []PlayerSnap `json:"players"` // in slot order; empty for invalid entries
+}
+
+type tickVectorFile struct {
+	Valid   []tickVector `json:"valid"`
+	Invalid []tickVector `json:"invalid"`
+}
+
 // loadVectors reads protocol/testdata/codec/<name> into v. A key that
 // matches no field (a typo such as "sqe") fails the test instead of
 // silently leaving that field at zero.
@@ -84,6 +100,39 @@ func TestCmdVectors(t *testing.T) {
 			_, n, err := DecodeCmd(hexBytes(t, v.Hex))
 			require.ErrorIs(t, err, ErrInvalidFrame)
 			require.Zero(t, n)
+		})
+	}
+}
+
+func TestTickVectors(t *testing.T) {
+	var file tickVectorFile
+	loadVectors(t, "tick.json", &file)
+	// A misspelled "valid" key would leave the list empty and the test
+	// would pass having checked nothing.
+	require.NotEmpty(t, file.Valid)
+	require.NotEmpty(t, file.Invalid)
+
+	for _, v := range file.Valid {
+		t.Run("valid/"+v.Name, func(t *testing.T) {
+			frame := hexBytes(t, v.Hex)
+			want := Tick{Tick: v.Tick, AckSeq: v.AckSeq, Players: v.Players}
+
+			// Decode the way bots and the client do: into a Tick whose
+			// Players already has room. That also keeps "no players" an
+			// empty slice, not nil, like JSON's "players": [].
+			got := Tick{Players: make([]PlayerSnap, 0, game.MaxPlayers)}
+			require.NoError(t, DecodeTick(frame, &got))
+			require.Equal(t, want, got)
+
+			require.Equal(t, frame, AppendTick(nil, &want))
+		})
+	}
+
+	for _, v := range file.Invalid {
+		t.Run("invalid/"+v.Name, func(t *testing.T) {
+			var got Tick
+			err := DecodeTick(hexBytes(t, v.Hex), &got)
+			require.ErrorIs(t, err, ErrInvalidFrame)
 		})
 	}
 }
