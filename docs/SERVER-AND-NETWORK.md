@@ -396,7 +396,7 @@ u8 nAliens
 ### 5.5 Shared codec and tests
 
 - `/protocol/PROTOCOL.md` is the source of truth. The codecs are written by hand in Go (`internal/proto`) and TS (`web/src/net/codec.ts`).
-- `/protocol/testdata/codec/*.json` are **golden vectors**, one file per message type with the frame bytes as hex, written by hand from PROTOCOL.md (format in PROTOCOL.md §5). Both test suites decode, encode and reject them, so the Go and TS sides cannot drift apart.
+- `/protocol/testdata/codec/*.json` are **golden vectors**, one file per message type with the frame bytes as hex, written by hand from PROTOCOL.md (format in PROTOCOL.md §5). Each codec checks them for every direction it implements (Go: all; TS: encode `CMD`, decode and reject `TICK`), so the Go and TS sides cannot drift apart.
 - Fuzz tests run on the Go decoder (`go test -fuzz`) to harden it against malicious frames.
 
 ---

@@ -185,13 +185,18 @@ These rules give every message **exactly one valid encoding**: whatever a decode
 - `valid` entries also hold the message as fields. The names match the codecs' fields in camelCase (`cmd.json`: `cmds` with `seq`, `dir`, `bomb`, **in frame order, newest first**; `tick.json`: `tick`, `ackSeq`, `players` with `slot`, `x`, `y`, `dir`, `progress`, `hp`, `range`, `bombCap`, `bombsActive`, `flags`). `dir` is the number from §2 (0 none … 4 right).
 - `invalid` entries hold only bytes that every decoder must reject (§4).
 
-The Go tests (`internal/proto`) and the Vitest tests (`web/src/net`) both:
+Each codec checks the vectors for every direction it implements:
 
 1. **decode** every `valid` hex and compare the result with its fields;
 2. **encode** every `valid` message and compare the result with its hex. Encoders write `CMD` with one command only, so a `CMD` vector with 2–3 commands is decode-only;
 3. **reject** every `invalid` hex.
 
-So the two codecs cannot drift apart. If a layout here changes, update the vectors by hand in the same commit.
+| Codec | `cmd.json` | `tick.json` |
+|---|---|---|
+| Go (`internal/proto`): server, bots | decode, encode, reject | decode, encode, reject |
+| TS (`web/src/net/codec.ts`): browser | encode | decode, reject |
+
+The browser only sends `CMD` and only receives `TICK`, so the TS codec has just `encodeCmd` and `decodeTick`. Every byte the two sides exchange is checked against the same vectors, so the codecs cannot drift apart. If a layout here changes, update the vectors by hand in the same commit.
 
 ---
 
