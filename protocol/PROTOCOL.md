@@ -147,9 +147,18 @@ A decoder rejects a frame (and the server closes the connection for repeated off
 - the frame is empty, or longer than 1 KiB;
 - the type is unknown, or has the wrong direction (§1.1);
 - the frame is shorter or longer than its fields say (for example a `CMD` whose `count` promises more commands than the frame holds);
-- `CMD.count` is not 1–3, or a direction is 5–7.
+- `CMD.count` is not 1–3, or a direction is 5–7;
+- a reserved bit is set (`CMD.bits` 4–7, `dirMoving` 4–7, player `flags` 3–7).
 
-The Go decoder is fuzz-tested (`go test -fuzz`) against malformed frames.
+`TICK` additionally (v0):
+
+- `flags` is not exactly `0x01` (snapshot only; events arrive in sprint 3);
+- `nPlayers` is more than 4, or `nAliens` is not 0;
+- a `slot` is above 3, or the slots do not strictly increase (this also catches a slot sent twice);
+- `progress` is `TicksPerTile` or more;
+- the moving bit disagrees with `progress` (moving ⇔ `progress > 0`), or a moving player has direction 0.
+
+These rules give every message **exactly one valid encoding**: whatever a decoder accepts, its encoder writes back byte for byte. The Go decoders are fuzz-tested (`go test -fuzz`) against malformed frames and check exactly that.
 
 ---
 
