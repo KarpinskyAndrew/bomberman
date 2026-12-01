@@ -102,6 +102,7 @@ Resulting perceived latency:
   internal/telemetry    OpenTelemetry setup (traces → collector, metrics → Prometheus exporter), Sentry, slog, pprof
 /web                    Vue app (see GUI-PLAN.md)
 /protocol               Protocol spec + golden binary test vectors (shared by Go & TS), buf workspace
+  testdata/codec/       Hand-written golden codec vectors (cmd.json, tick.json; PROTOCOL.md §5)
   testdata/rules/       Generated rule vectors for the TS prediction subset
   api/                  gRPC service definitions (bomberman/v1/*.proto), buf lint + breaking in CI
   events/               Domain event Protobuf schemas (Pub/Sub topic schemas, buf breaking in CI)
@@ -146,7 +147,7 @@ The simulation is **pure and deterministic**: `State + []Command → State' + []
   - Each case contains `{ grid, bombs, player, commands[], expected[] }`, where `expected` is the per-tick `{x, y, dir, progress, bombPlaced}` of the player.
   - Coverage: walking into walls, bombs and other players, turning mid-tile, holding vs. tapping, bomb capacity, a bomb on an occupied tile, and walking off the player's own fresh bomb.
   - **CI checks:** a Go test regenerates the vectors and fails if they differ from the committed files, so Go rule changes cannot ship without updated vectors. Vitest then replays every case through the TypeScript port and must match tick for tick.
-  - The golden vectors for the binary codec (§5.5) work the same way.
+  - The golden vectors for the binary codec (§5.5) are shared the same way, but written by hand from PROTOCOL.md rather than generated: a frame layout is a spec to check the codecs against, not an output of them.
 - **Rounds vs. matches:**
   - `internal/game` simulates **one round** (a pure state machine).
   - A small `internal/game/match` package holds the match logic: best-of-3 for ranked (round points, round wins, tiebreaks, forfeits), a single round for unrated, and match placement. It is pure and fully unit-tested.
@@ -395,7 +396,7 @@ u8 nAliens
 ### 5.5 Shared codec and tests
 
 - `/protocol/PROTOCOL.md` is the source of truth. The codecs are written by hand in Go (`internal/proto`) and TS (`web/src/net/codec.ts`).
-- `/protocol/testdata/*.bin` + `*.json` are **golden vectors**. Both test suites encode and decode them, so the Go and TS sides cannot drift apart.
+- `/protocol/testdata/codec/*.json` are **golden vectors**, one file per message type with the frame bytes as hex, written by hand from PROTOCOL.md (format in PROTOCOL.md §5). Both test suites decode, encode and reject them, so the Go and TS sides cannot drift apart.
 - Fuzz tests run on the Go decoder (`go test -fuzz`) to harden it against malicious frames.
 
 ---
