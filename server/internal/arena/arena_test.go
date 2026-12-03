@@ -158,3 +158,108 @@ func TestTick_DoesNotAllocate(t *testing.T) {
 
 	require.Zero(t, allocs)
 }
+
+// join sends a joinRequest straight to handleControl, the way the Run loop
+// will, and returns the answer. The reply buffer of 1 lets this work on
+// the test's own goroutine.
+func join(t *testing.T, a *Arena) joinResult {
+	t.Helper()
+	reply := make(chan joinResult, 1)
+	a.handleControl(joinRequest{reply: reply})
+	select {
+	case res := <-reply:
+		return res
+	default:
+		t.Fatal("handleControl did not reply")
+		return joinResult{}
+	}
+}
+
+func TestControl_JoinTakesTheLowestFreeSlot(t *testing.T) {
+	a := newTestArena(t) //no slots joined
+
+	first := join(t, a)
+	second := join(t, a)
+
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+
+	require.Equal(t, 0, first.slot)
+	require.Equal(t, 1, second.slot)
+	require.True(t, a.round.Joined[0])
+	require.True(t, a.round.Joined[1])
+}
+
+// leave sends a leaveRequest straight to handleControl. Leave has no reply.
+func leave(a *Arena, slot int) {
+	a.handleControl(leaveRequest{slot: slot})
+}
+
+func TestControl_JoinReturnsTheSlotsRing(t *testing.T) {
+	// The connection's reader pushes into this ring (slice 6), so it must be
+	// the arena's own ring for that slot, not a copy.
+	a := newTestArena(t)
+	join(t, a)
+
+	res := join(t, a)
+
+	require.NoError(t, res.err)
+	require.Same(t, &a.inputs[1], res.inputs)
+}
+
+func TestControl_JoinWhenFull(t *testing.T) {
+	a := newTestArena(t)
+	for range game.MaxPlayers {
+		require.NoError(t, join(t, a).err)
+	}
+
+	res := join(t, a)
+
+	require.ErrorIs(t, res.err, errArenaFull)
+	require.Nil(t, res.inputs)
+	require.Equal(t, [game.MaxPlayers]bool{true, true, true, true}, a.round.Joined)
+}
+
+func TestControl_LeaveFreesTheSlot(t *testing.T) {
+	a := newTestArena(t)
+	join(t, a)
+	join(t, a)
+
+	leave(a, 0)
+
+	require.False(t, a.round.Joined[0])
+	require.True(t, a.round.Joined[1])
+	res := join(t, a)
+	require.NoError(t, res.err)
+	require.Equal(t, 0, res.slot, "the lowest free slot again")
+}
+
+func TestControl_LeaveResetsTheSlot(t *testing.T) {
+	// Whoever gets the slot next must start clean: no ackSeq, no direction and
+	// no unread commands left over from the player before.
+	a := newTestArena(t)
+	join(t, a)
+	require.True(t, a.inputs[0].push(game.Command{Seq: 1, Dir: game.Right}))
+	a.tick() // held[0] is now seq 1, Right
+	require.True(t, a.inputs[0].push(game.Command{Seq: 2, Dir: game.Right}))
+	require.True(t, a.inputs[0].push(game.Command{Seq: 3, Dir: game.Right}))
+
+	leave(a, 0)
+	res := join(t, a)
+
+	require.Equal(t, 0, res.slot)
+	require.Zero(t, a.held[0])
+	require.Zero(t, a.inputs[0].len())
+	// Without input, the new player stays on the spawn point.
+	tickN(a, game.TicksPerTile)
+	require.Equal(t, game.Player{Pos: game.Point{X: 1, Y: 1}}, a.round.Players[0])
+}
+
+func TestControl_LeaveOfAnEmptySlotIsHarmless(t *testing.T) {
+	a := newTestArena(t)
+	join(t, a)
+
+	leave(a, 2)
+
+	require.Equal(t, [game.MaxPlayers]bool{true, false, false, false}, a.round.Joined)
+}

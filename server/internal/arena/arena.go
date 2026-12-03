@@ -1,9 +1,15 @@
 package arena
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/KarpinskyAndrew/bomberman/server/internal/game"
 	"github.com/KarpinskyAndrew/bomberman/server/internal/proto"
 )
+
+// errArenaFull is the join answer when every slot is taken.
+var errArenaFull = errors.New("arena: full")
 
 // v0 placeholders for player fields the simulation doesn't track yet
 // (PROTOCOL.md §3.1). Each moves into game.Player in a later sprint.
@@ -18,19 +24,40 @@ const (
 // Arena is one running arena. Only its own goroutine touches it, except
 // inputs, which connection readers push into concurrently.
 type Arena struct {
-	round  *game.Round
-	inputs [game.MaxPlayers]inputRing
-	held   [game.MaxPlayers]game.Command // the last command consumed per slot; Seq is the ackSeq
-	snap   proto.Tick                    // reused for every snapshot
-	frame  []byte                        // the last encoded TICK, ackSeq 0; reused, so readers must copy
+	round   *game.Round
+	inputs  [game.MaxPlayers]inputRing
+	held    [game.MaxPlayers]game.Command // the last command consumed per slot; Seq is the ackSeq
+	snap    proto.Tick                    // reused for every snapshot
+	frame   []byte                        // the last encoded TICK, ackSeq 0; reused, so readers must copy
+	control chan any                      // joinRequest and leaveRequest; read only by the arena goroutine
+}
+
+// joinRequest asks the arena for a free slot. reply must have a buffer of 1,
+// so the arena never blocks on a requester that has gone away.
+type joinRequest struct {
+	reply chan joinResult
+}
+
+// joinResult answers a joinRequest: the slot and its input ring, or err.
+type joinResult struct {
+	slot   int
+	inputs *inputRing
+	err    error
+}
+
+// leaveRequest frees slot. The connection sends it only after its reader
+// has stopped pushing into the slot's ring.
+type leaveRequest struct {
+	slot int
 }
 
 // New returns an arena on grid g with no players.
 func New(g game.Grid) *Arena {
 	return &Arena{
-		round: game.NewRound(g),
-		snap:  proto.Tick{Players: make([]proto.PlayerSnap, 0, game.MaxPlayers)},
-		frame: make([]byte, 0, proto.MaxTickSize),
+		round:   game.NewRound(g),
+		snap:    proto.Tick{Players: make([]proto.PlayerSnap, 0, game.MaxPlayers)},
+		frame:   make([]byte, 0, proto.MaxTickSize),
+		control: make(chan any, 8),
 	}
 }
 
@@ -79,5 +106,42 @@ func (a *Arena) tick() {
 	a.round.Step(&a.held)
 	if a.round.Tick%2 == 0 {
 		a.encodeSnapshot()
+	}
+}
+
+// join takes the lowest free slot and returns it with its input ring,
+// or errArenaFull when every slot is taken.
+func (a *Arena) join() joinResult {
+	for slot := range game.MaxPlayers {
+		if a.round.Joined[slot] {
+			continue
+		}
+		a.round.Join(slot)
+		return joinResult{slot: slot, inputs: &a.inputs[slot]}
+	}
+
+	return joinResult{err: errArenaFull}
+}
+
+// leave frees slot and resets everything the next player in it would
+// otherwise inherit: the held command (ackSeq, direction) and the ring.
+func (a *Arena) leave(slot int) {
+	a.round.Leave(slot)
+	a.held[slot] = game.Command{}
+	// Reset the whole ring. Safe only because the old reader has stopped
+	// pushing (see leaveRequest); the next reader gets the ring through the
+	// join reply, after this write.
+	a.inputs[slot] = inputRing{}
+}
+
+// handleControl runs one control message on the arena goroutine.
+func (a *Arena) handleControl(msg any) {
+	switch msg := msg.(type) {
+	case joinRequest:
+		msg.reply <- a.join()
+	case leaveRequest:
+		a.leave(msg.slot)
+	default:
+		panic(fmt.Sprintf("arena: unknown control message %T", msg))
 	}
 }
