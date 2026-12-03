@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/KarpinskyAndrew/bomberman/server/internal/game"
+	"github.com/KarpinskyAndrew/bomberman/server/internal/proto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,6 +28,14 @@ func newTestArena(t testing.TB, slots ...int) *Arena {
 		a.round.Join(slot)
 	}
 	return a
+}
+
+// decodeFrame decodes the arena's last encoded TICK, as a client would.
+func decodeFrame(t *testing.T, a *Arena) proto.Tick {
+	t.Helper()
+	var got proto.Tick
+	require.NoError(t, proto.DecodeTick(a.frame, &got))
+	return got
 }
 
 // tickN runs n ticks.
@@ -96,6 +105,42 @@ func TestTick_IgnoresUnjoinedSlots(t *testing.T) {
 	require.Equal(t, 1, a.inputs[2].len())
 	require.Zero(t, a.held[2])
 	require.Zero(t, a.round.Players[2])
+}
+
+func TestTick_NoSnapshotOnTheFirstTick(t *testing.T) {
+	// Snapshots go out on every 2nd tick (30 Hz, PROTOCOL.md §3).
+	a := newTestArena(t, 0)
+
+	a.tick()
+
+	require.Empty(t, a.frame)
+}
+
+func TestTick_SnapshotEverySecondTick(t *testing.T) {
+	a := newTestArena(t, 0, 2)
+	require.True(t, a.inputs[0].push(game.Command{Seq: 1, Dir: game.Right}))
+
+	tickN(a, 2)
+
+	// Written out in full, not built by a helper: a helper sharing a mistake
+	// with encodeSnapshot would make this pass for the wrong reason.
+	want := proto.Tick{
+		Tick:   2,
+		AckSeq: 0, // patched per connection later, never by the arena
+		Players: []proto.PlayerSnap{
+			{Slot: 0, X: 1, Y: 1, Dir: game.Right, Progress: 2, HP: 3, Range: 2, BombCap: 1, BombsActive: 0, Flags: 0x01},
+			{Slot: 2, X: 3, Y: 1, Dir: game.DirNone, Progress: 0, HP: 3, Range: 2, BombCap: 1, BombsActive: 0, Flags: 0x01},
+		},
+	}
+	require.Equal(t, want, decodeFrame(t, a))
+}
+
+func TestTick_SnapshotNotRebuiltOnOddTicks(t *testing.T) {
+	a := newTestArena(t, 0)
+
+	tickN(a, 3)
+
+	require.Equal(t, uint32(2), decodeFrame(t, a).Tick)
 }
 
 func TestTick_DoesNotAllocate(t *testing.T) {
