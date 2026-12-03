@@ -84,6 +84,8 @@ The server keeps the last `seq` it applied for each player (the `ackSeq` it repo
 
 On WebSocket `count` is always 1 and frames arrive in order, so step 2 never has more than one command. The `seq <= ackSeq` check still runs: it costs one comparison and stops a buggy or hostile client from replaying old inputs.
 
+**Where the check runs:** in the connection's **reader** goroutine, before it pushes into the player's input ring. The reader keeps the last `seq` it pushed and drops every command at or below it, so duplicates never take ring slots and the arena can trust the ring to hold each command once, oldest first. The `ackSeq` the client sees is still the last `seq` the **arena** consumed (one per tick), which can trail the reader's last pushed `seq` by the commands waiting in the ring.
+
 ---
 
 ## 3. `TICK` (0x80): server → client
