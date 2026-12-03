@@ -140,6 +140,24 @@ func TestAppendTick_ReusedBufferDoesNotAllocate(t *testing.T) {
 	require.Zero(t, allocs)
 }
 
+func TestPutTickAckSeq(t *testing.T) {
+	// The arena encodes one frame and each connection patches in its own
+	// player's ackSeq: only bytes 5–8 may change.
+	frame := exampleFrame()
+
+	PutTickAckSeq(frame, 1234) // 0x000004D2
+
+	want := exampleFrame()
+	copy(want[5:9], []byte{0xD2, 0x04, 0x00, 0x00})
+	require.Equal(t, want, frame)
+
+	var got Tick
+	require.NoError(t, DecodeTick(frame, &got))
+	wantTick := exampleTick()
+	wantTick.AckSeq = 1234
+	require.Equal(t, wantTick, got)
+}
+
 func TestDecodeTick_RoundTrip(t *testing.T) {
 	// Every Tick AppendTick can write decodes back to itself.
 	ticks := []Tick{

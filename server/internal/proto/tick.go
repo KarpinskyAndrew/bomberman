@@ -26,6 +26,10 @@ const (
 	playerFlagsReserved = 0xF8   // player flags bits 3–7: must be 0
 )
 
+// MaxTickSize is the largest TICK frame in v0: a snapshot with every slot
+// joined. A buffer with this capacity never grows.
+const MaxTickSize = tickMinSize + game.MaxPlayers*playerSnapSize
+
 // PlayerSnap is one player's 10-byte record in a TICK snapshot
 // (PROTOCOL.md §3.1). The moving bit is not stored: it is Progress > 0.
 type PlayerSnap struct {
@@ -45,6 +49,13 @@ type Tick struct {
 	Tick    uint32
 	AckSeq  uint32
 	Players []PlayerSnap // joined slots only, in slot order
+}
+
+// PutTickAckSeq overwrites the ackSeq of an encoded TICK frame in place
+// (PROTOCOL.md §3, bytes 5–8). The arena encodes one frame per snapshot,
+// and each connection patches in its own player's ackSeq.
+func PutTickAckSeq(frame []byte, ackSeq uint32) {
+	binary.LittleEndian.PutUint32(frame[5:9], ackSeq)
 }
 
 // AppendTick appends a TICK frame for t to buf and returns the extended
