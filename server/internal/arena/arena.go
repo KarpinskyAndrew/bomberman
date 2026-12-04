@@ -32,6 +32,7 @@ type Arena struct {
 	snap     proto.Tick                    // reused for every snapshot
 	frame    []byte                        // the last encoded TICK, ackSeq 0; reused, so readers must copy
 	control  chan any                      // joinRequest and leaveRequest; read only by the arena goroutine
+	done     chan struct{}                 // closed when Run returns
 }
 
 // joinRequest asks the arena for a free slot. reply must have a buffer of 1,
@@ -61,6 +62,7 @@ func New(g game.Grid) *Arena {
 		snap:    proto.Tick{Players: make([]proto.PlayerSnap, 0, game.MaxPlayers)},
 		frame:   make([]byte, 0, proto.MaxTickSize),
 		control: make(chan any, 8),
+		done:    make(chan struct{}),
 	}
 }
 
