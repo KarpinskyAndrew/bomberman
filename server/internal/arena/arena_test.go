@@ -18,7 +18,9 @@ const arenaTestMap = `
 	#####
 `
 
-// newTestArena returns an arena on arenaTestMap with the given slots joined.
+// newTestArena returns an arena on arenaTestMap with the given slots joined,
+// each with its own outbox as join would give it. Unlike join, it can pick
+// any slot, not only the lowest free one.
 func newTestArena(t testing.TB, slots ...int) *Arena {
 	t.Helper()
 	grid, err := game.ParseGrid(arenaTestMap)
@@ -26,6 +28,7 @@ func newTestArena(t testing.TB, slots ...int) *Arena {
 	a := New(grid)
 	for _, slot := range slots {
 		a.round.Join(slot)
+		a.outboxes[slot] = newOutbox()
 	}
 	return a
 }
@@ -143,6 +146,36 @@ func TestTick_SnapshotNotRebuiltOnOddTicks(t *testing.T) {
 	require.Equal(t, uint32(2), decodeFrame(t, a).Tick)
 }
 
+func TestTick_PutsTheSnapshotIntoEveryOutbox(t *testing.T) {
+	// One encoded frame, but each player gets their own ackSeq: the Seq of
+	// the last command the arena consumed from them.
+	a := newTestArena(t, 0, 2)
+	require.True(t, a.inputs[0].push(game.Command{Seq: 5, Dir: game.Right}))
+	require.True(t, a.inputs[2].push(game.Command{Seq: 9, Dir: game.Left}))
+
+	tickN(a, 2)
+
+	for slot, wantAck := range map[int]uint32{0: 5, 2: 9} {
+		got, ok := a.outboxes[slot].take(nil)
+		require.True(t, ok, "slot %d", slot)
+		msg := decodeTaken(t, got)
+		require.Equal(t, uint32(2), msg.Tick, "slot %d", slot)
+		require.Equal(t, wantAck, msg.AckSeq, "slot %d", slot)
+		require.Len(t, msg.Players, 2, "slot %d: everyone sees everyone", slot)
+	}
+	require.Equal(t, uint32(0), decodeFrame(t, a).AckSeq, "a.frame itself stays at ackSeq 0")
+}
+
+func TestTick_NoPutOnOddTicks(t *testing.T) {
+	a := newTestArena(t, 0)
+
+	a.tick()
+
+	_, ok := a.outboxes[0].take(nil)
+	require.False(t, ok)
+	require.Empty(t, a.outboxes[0].ready)
+}
+
 func TestTick_DoesNotAllocate(t *testing.T) {
 	// tick runs 60 times a second for every arena.
 	a := newTestArena(t, 0, 1, 2, 3)
@@ -217,6 +250,7 @@ func TestControl_JoinWhenFull(t *testing.T) {
 
 	require.ErrorIs(t, res.err, errArenaFull)
 	require.Nil(t, res.inputs)
+	require.Nil(t, res.out)
 	require.Equal(t, [game.MaxPlayers]bool{true, true, true, true}, a.round.Joined)
 }
 
@@ -253,6 +287,45 @@ func TestControl_LeaveResetsTheSlot(t *testing.T) {
 	// Without input, the new player stays on the spawn point.
 	tickN(a, game.TicksPerTile)
 	require.Equal(t, game.Player{Pos: game.Point{X: 1, Y: 1}}, a.round.Players[0])
+}
+
+func TestControl_JoinReturnsTheSlotsOutbox(t *testing.T) {
+	// The connection's writer takes frames from this outbox (slice 6), so it
+	// must be the one the arena puts into.
+	a := newTestArena(t)
+	join(t, a)
+
+	res := join(t, a)
+
+	require.NoError(t, res.err)
+	require.NotNil(t, res.out)
+	require.Same(t, a.outboxes[1], res.out)
+}
+
+func TestControl_RejoinGetsANewOutbox(t *testing.T) {
+	// A writer left over from the player before must never get the new
+	// player's frames.
+	a := newTestArena(t)
+	old := join(t, a).out
+
+	leave(a, 0)
+	res := join(t, a)
+
+	require.Equal(t, 0, res.slot)
+	require.NotNil(t, res.out)
+	require.NotSame(t, old, res.out)
+}
+
+func TestControl_LeaveDropsTheOutbox(t *testing.T) {
+	a := newTestArena(t)
+	old := join(t, a).out
+
+	leave(a, 0)
+	tickN(a, 2)
+
+	require.Nil(t, a.outboxes[0])
+	_, ok := old.take(nil)
+	require.False(t, ok, "no snapshot after leave")
 }
 
 func TestControl_LeaveOfAnEmptySlotIsHarmless(t *testing.T) {

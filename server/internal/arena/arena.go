@@ -22,14 +22,16 @@ const (
 )
 
 // Arena is one running arena. Only its own goroutine touches it, except
-// inputs, which connection readers push into concurrently.
+// inputs, which connection readers push into concurrently, and the outboxes,
+// which connection writers take from.
 type Arena struct {
-	round   *game.Round
-	inputs  [game.MaxPlayers]inputRing
-	held    [game.MaxPlayers]game.Command // the last command consumed per slot; Seq is the ackSeq
-	snap    proto.Tick                    // reused for every snapshot
-	frame   []byte                        // the last encoded TICK, ackSeq 0; reused, so readers must copy
-	control chan any                      // joinRequest and leaveRequest; read only by the arena goroutine
+	round    *game.Round
+	inputs   [game.MaxPlayers]inputRing
+	outboxes [game.MaxPlayers]*outbox      // one per joined slot, new on every join; nil when the slot is free
+	held     [game.MaxPlayers]game.Command // the last command consumed per slot; Seq is the ackSeq
+	snap     proto.Tick                    // reused for every snapshot
+	frame    []byte                        // the last encoded TICK, ackSeq 0; reused, so readers must copy
+	control  chan any                      // joinRequest and leaveRequest; read only by the arena goroutine
 }
 
 // joinRequest asks the arena for a free slot. reply must have a buffer of 1,
@@ -38,10 +40,11 @@ type joinRequest struct {
 	reply chan joinResult
 }
 
-// joinResult answers a joinRequest: the slot and its input ring, or err.
+// joinResult answers a joinRequest: the slot, its input ring and its outbox, or err.
 type joinResult struct {
 	slot   int
 	inputs *inputRing
+	out    *outbox
 	err    error
 }
 
@@ -90,7 +93,8 @@ func (a *Arena) encodeSnapshot() {
 
 // tick advances the arena by one tick: at most one command per joined player
 // from its ring (an empty ring repeats the held direction without the bomb),
-// then one simulation step.
+// then one simulation step. Every 2nd tick it encodes a snapshot once and puts
+// it into each joined player's outbox with that player's ackSeq.
 func (a *Arena) tick() {
 	for slot := range game.MaxPlayers {
 		if !a.round.Joined[slot] {
@@ -106,18 +110,24 @@ func (a *Arena) tick() {
 	a.round.Step(&a.held)
 	if a.round.Tick%2 == 0 {
 		a.encodeSnapshot()
+		for slot := range game.MaxPlayers {
+			if a.round.Joined[slot] {
+				a.outboxes[slot].put(a.frame, a.held[slot].Seq)
+			}
+		}
 	}
 }
 
-// join takes the lowest free slot and returns it with its input ring,
-// or errArenaFull when every slot is taken.
+// join takes the lowest free slot and returns it with its input ring and a
+// new outbox, or errArenaFull when every slot is taken.
 func (a *Arena) join() joinResult {
 	for slot := range game.MaxPlayers {
 		if a.round.Joined[slot] {
 			continue
 		}
 		a.round.Join(slot)
-		return joinResult{slot: slot, inputs: &a.inputs[slot]}
+		a.outboxes[slot] = newOutbox()
+		return joinResult{slot: slot, inputs: &a.inputs[slot], out: a.outboxes[slot]}
 	}
 
 	return joinResult{err: errArenaFull}
@@ -132,6 +142,9 @@ func (a *Arena) leave(slot int) {
 	// pushing (see leaveRequest); the next reader gets the ring through the
 	// join reply, after this write.
 	a.inputs[slot] = inputRing{}
+	// Drop the outbox instead of resetting it: the old writer may still hold
+	// it, and the next join makes a new one, so it never sees the next player's frames.
+	a.outboxes[slot] = nil
 }
 
 // handleControl runs one control message on the arena goroutine.
