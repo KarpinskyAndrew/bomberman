@@ -222,6 +222,11 @@ Each connection has 2 goroutines:
 - When the writer gets a chance, it sends **one frame** containing all pending events plus the latest snapshot.
 - A slow client therefore skips stale snapshots instead of building up lag.
 - If `pendingEvents` overflows (more than 64 KiB, roughly 2+ s of stall), the client is disconnected and resynced with a full state message when it reconnects.
+- **Implementation** (`internal/arena/outbox.go`): the outbox is the arena's hand-off point, like the input ring, so it lives in `internal/arena`, and the arena gives a **new** outbox to every join (a writer left from the slot's previous player never sees the next one's frames).
+  - `put(frame, ackSeq)` (arena): copies the shared frame into the outbox's own buffer, patches that player's `ackSeq` into the copy, and signals the writer through `ready`, a `chan struct{}` with a buffer of 1, with a non-blocking send. Many puts before a take leave one frame and one wake-up.
+  - `take(dst)` (writer): copies the frame into the writer's reused buffer and returns `ok=false` when nothing is pending (a wake-up whose frame an earlier take already copied).
+  - A `sync.Mutex` guards the buffer. It is held only for a copy of ≤ `proto.MaxTickSize` bytes, never while the writer sends, so the arena never waits on a slow socket. Steady state allocates nothing.
+  - **v0 (sprint 2)** has only the latest-snapshot slot. `pendingEvents` and the 64 KiB overflow disconnect come with in-game events (bombs).
 
 **Socket and runtime settings:**
 
@@ -250,7 +255,8 @@ There is no Colyseus-style framework in this design. Libraries handle the low-le
 |---|---|---|---|
 | WebSocket server (handshake, framing, ping, close) | `github.com/coder/websocket` | – | – |
 | HTTP routing, JWT | `gin-gonic/gin`, `golang-jwt/jwt` | Auth handshake on the socket (`AUTH` within 5 s) | ~100 lines Go |
-| Connection reader/writer, coalescing outbox, rate limits | – | `internal/transport/ws` (§3.4) | ~400 lines Go |
+| Connection reader/writer, rate limits | – | `internal/transport/ws` (§3.4) | ~400 lines Go |
+| Input rings, coalescing outbox | – | `internal/arena` (§3.4) | ~150 lines Go |
 | Binary codec | `encoding/binary` | `internal/proto` + `web/src/net/codec.ts`, golden vectors | ~400 Go + ~400 TS |
 | Control messages | `encoding/json` | Message structs and dispatch | ~300 lines Go |
 | Rooms / arenas / lobby | – | `internal/lobby`, `internal/arena` (game logic, needed with any framework) | ~800 lines Go |
