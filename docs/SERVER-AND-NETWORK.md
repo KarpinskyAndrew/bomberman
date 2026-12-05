@@ -161,33 +161,35 @@ Each arena is **one goroutine** that owns all of its state, so no locks are need
 
 ```go
 func (a *Arena) Run(ctx context.Context) {
-    const dt = time.Second / 60
-    next := time.Now()
+    defer close(a.done) // tells Join/Leave the arena is gone
+
+    start := time.Now()
+    var n int64 // ticks run since start
+    timer := time.NewTimer(time.Until(tickDue(start, 1)))
+    defer timer.Stop()
+
     for {
-        select {
+        select { // sleeps until one of the three is ready
         case <-ctx.Done():
             return
-        case ctl := <-a.control: // join, leave, ready, kick... (low frequency)
-            a.handleControl(ctl)
-            continue
-        default:
+        case msg := <-a.control: // join, leave, ready, kick... (low frequency)
+            a.handleControl(msg) // the timer keeps running toward the same due time
+        case <-timer.C:
+            a.tick() // pop ≤1 command per player (§6.2), Step, every 2nd tick put a snapshot into each outbox
+            n++
+            now := time.Now()
+            if tooFarBehind(now, tickDue(start, n)) { // > 5 ticks late: new schedule, record overrun
+                start, n = now, 0
+            }
+            timer.Reset(tickDue(start, n+1).Sub(now)) // negative = fire at once = catch up
         }
-
-        a.collectCommands()        // pop ≤1 command per player from its input buffer (§6.2)
-        events := a.sim.Step()     // deterministic step, events appended into a reused slice
-        a.publish(events)          // hand off to per-connection writers (non-blocking)
-
-        next = next.Add(dt)
-        if lag := time.Since(next); lag > 5*dt { // fell far behind: resync, record overrun
-            a.metrics.TickOverrun.Inc()
-            next = time.Now()
-        }
-        a.sleepUntil(next)         // timer-based, does not drift
     }
 }
 ```
 
-- **Fixed timestep** against an absolute schedule (`next += dt`), so the tick rate does not drift.
+- **Fixed timestep** against an absolute schedule: tick n is due at `start + n × 1 s / 60` (multiplied before dividing, so it does not drift even by the 0.67 ns that `time.Second/60` rounds off). A late tick makes the next wait shorter, and up to 5 ticks behind the loop catches up with quick ticks. `time.Ticker` is not used because it drops ticks when behind.
+- **One `select`** waits for shutdown, control messages and the timer together, so a join is handled while the arena waits for its next tick, not only between ticks.
+- **`Join(ctx)` / `Leave(slot)`** are how connection goroutines reach the arena: they send a request on `a.control` and only the arena goroutine changes state. `Join` may give up on `ctx` only *before* its request is sent; once sent, it waits for the reply (or `a.done`), so a cancelled join never leaves a slot taken by nobody. `Leave` takes no ctx (a disconnecting client must still free its slot) and returns at once if the arena has stopped.
 - Inputs arrive from connection reader goroutines into **per-player lock-free ring buffers** (SPSC). The arena never blocks on them.
 - **Broadcast:**
   - The shared snapshot body is encoded **once per tick per arena**.
