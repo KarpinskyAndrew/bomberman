@@ -228,6 +228,47 @@ func TestJoin_GivesUpBeforeSendingWhenCtxIsCancelled(t *testing.T) {
 	require.Len(t, a.control, cap(a.control), "the request was not sent")
 }
 
+func TestLeave_FreesTheSlot(t *testing.T) {
+	// No sleep needed: the test sends the leave and then the join into the
+	// same channel, and a channel is FIFO, so Run always sees the leave first.
+	a := newTestArena(t)
+	startRun(t, a)
+	require.NoError(t, waitJoin(t, joinAsync(context.Background(), a)).err)
+	require.NoError(t, waitJoin(t, joinAsync(context.Background(), a)).err)
+
+	a.Leave(0)
+	ans := waitJoin(t, joinAsync(context.Background(), a))
+
+	require.NoError(t, ans.err)
+	require.Equal(t, 0, ans.res.slot, "the slot Leave freed")
+}
+
+func TestLeave_ReturnsWhenRunHasStopped(t *testing.T) {
+	// Nobody reads a.control anymore and its buffer is full, so the send can
+	// never happen: only a.done lets Leave return. With room in the buffer
+	// the send would succeed, and this test would pass without a.done.
+	a := newTestArena(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	go a.Run(ctx)
+	cancel()
+	<-a.done
+	for range cap(a.control) {
+		a.control <- leaveRequest{slot: 3}
+	}
+
+	returned := make(chan struct{})
+	go func() {
+		a.Leave(0)
+		close(returned)
+	}()
+
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("Leave did not return after Run stopped")
+	}
+}
+
 func TestJoin_WaitsForTheReplyOnceSent(t *testing.T) {
 	// The slot-leak rule: once the request is in a.control, the arena will
 	// take a slot, so Join must wait for the answer even if ctx is cancelled.

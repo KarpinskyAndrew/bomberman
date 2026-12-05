@@ -18,7 +18,6 @@ const maxLag = 5 * time.Second / ticksPerSecond
 
 // tickDue returns when tick n of a schedule that started at start is due.
 func tickDue(start time.Time, n int64) time.Time {
-
 	return start.Add((time.Duration(n) * time.Second) / ticksPerSecond)
 }
 
@@ -32,14 +31,14 @@ func tooFarBehind(now, due time.Time) bool {
 // leave requests between ticks, until ctx is cancelled. It closes a.done when
 // it returns. Call it once, on its own goroutine.
 func (a *Arena) Run(ctx context.Context) {
-	defer close(a.done) // (3) runs last, however Run returns
+	defer close(a.done)
 
 	start := time.Now()
 	var n int64 // ticks run since start
 	timer := time.NewTimer(time.Until(tickDue(start, 1)))
-	defer timer.Stop() // (4) right after creating it
+	defer timer.Stop()
 
-	for { // (2)
+	for {
 		select {
 		case <-ctx.Done():
 			return
@@ -72,9 +71,7 @@ func (a *Arena) Join(ctx context.Context) (joinResult, error) {
 	}
 
 	// 2. Wait for the answer. No ctx here: the arena will take a slot for this
-	// request, and giving up now would leave it taken by nobody. A caller
-	// whose ctx was cancelled meanwhile calls Leave with the slot. a.done covers
-	// a request that landed in the buffer after Run had returned.
+	// request, and giving up now would leave it taken by nobody.
 	select {
 	case res := <-reply:
 		return res, res.err
@@ -83,6 +80,13 @@ func (a *Arena) Join(ctx context.Context) (joinResult, error) {
 	}
 }
 
+// Leave frees slot. Call it once, after the connection's reader has stopped
+// pushing into the slot's ring. It does not wait for the arena to handle it.
+// No ctx: a disconnecting client must still give its slot back. It returns
+// at once if the arena has stopped, as there is nothing left to leave.
 func (a *Arena) Leave(slot int) {
-
+	select {
+	case a.control <- leaveRequest{slot: slot}:
+	case <-a.done: // arena stopped: nothing left to leave
+	}
 }
