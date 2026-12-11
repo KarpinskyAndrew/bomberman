@@ -1,15 +1,23 @@
 import { Tile, type Grid } from '@/game/grid'
+import { MAX_PLAYERS } from './codec'
 
 const TILE_VALUES: readonly number[] = Object.values(Tile)
+
+/** The arena_state message: the map and the client's slot in the arena. */
+export interface ArenaState {
+  grid: Grid
+  slot: number
+}
 
 function isTile(value: unknown): value is Tile {
   return typeof value === 'number' && TILE_VALUES.includes(value)
 }
 
 /**
- * Checks an arena_state message from the game server and turns it into a Grid.
+ * Checks an arena_state message from the game server and returns its map and
+ * the client's slot.
  */
-export function parseArenaState(text: string): Grid {
+export function parseArenaState(text: string): ArenaState {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -20,7 +28,7 @@ export function parseArenaState(text: string): Grid {
   if (typeof data !== 'object' || data === null) {
     throw new Error('arena_state: message is not an object')
   }
-  const msg = data as { type?: unknown; size?: unknown; tiles?: unknown }
+  const msg = data as { type?: unknown; slot?: unknown; size?: unknown; tiles?: unknown }
 
   if (msg.type !== 'arena_state') {
     throw new Error(`arena_state: unexpected message type ${String(msg.type)}`)
@@ -40,7 +48,18 @@ export function parseArenaState(text: string): Grid {
     }
     tiles.push(value)
   }
-  return { size, tiles }
+
+  if (
+    typeof msg.slot !== 'number' ||
+    !Number.isInteger(msg.slot) ||
+    msg.slot < 0 ||
+    msg.slot >= MAX_PLAYERS
+  ) {
+    throw new Error(`arena_state: slot is not a whole number from 0 to ${MAX_PLAYERS - 1}`)
+  }
+  const slot = msg.slot
+
+  return { grid: { size, tiles }, slot }
 }
 
 /** The game server address on the page's own host; Vite (dev) or Caddy (prod) forwards it. */
@@ -60,7 +79,7 @@ export function fetchArena(size: number): Promise<Grid> {
 
     socket.onmessage = (event: { data: string }) => {
       try {
-        resolve(parseArenaState(event.data))
+        resolve(parseArenaState(event.data).grid)
       } catch (err) {
         reject(err)
       } finally {

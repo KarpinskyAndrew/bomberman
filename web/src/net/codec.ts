@@ -23,8 +23,11 @@ export class InvalidFrameError extends Error {
   }
 }
 
-/** Encodes a CMD frame with one command (count is always 1 on WebSocket). */
-export function encodeCmd(cmd: Command): Uint8Array {
+/**
+ * Encodes a CMD frame with one command (count is always 1 on WebSocket). The
+ * bytes sit on a plain ArrayBuffer, which is what WebSocket.send accepts.
+ */
+export function encodeCmd(cmd: Command): Uint8Array<ArrayBuffer> {
   const buf = new Uint8Array(7)
   buf[0] = TYPE_CMD
   buf[1] = 1 // count

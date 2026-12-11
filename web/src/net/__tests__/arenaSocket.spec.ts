@@ -6,16 +6,18 @@ import { FakeSocket, lastSocket } from './fakeSocket'
 // A 3x3 map: walls around one empty tile.
 const message = JSON.stringify({
   type: 'arena_state',
+  slot: 2,
   size: 3,
   tiles: [1, 1, 1, 1, 0, 1, 1, 1, 1],
 })
 
 describe('parseArenaState', () => {
   it('turns an arena_state message into a grid', () => {
-    const grid = parseArenaState(message)
+    const state = parseArenaState(message)
 
-    expect(grid.size).toBe(3)
-    expect(grid.tiles).toEqual([
+    expect(state.slot).toBe(2)
+    expect(state.grid.size).toBe(3)
+    expect(state.grid.tiles).toEqual([
       Tile.HardWall,
       Tile.HardWall,
       Tile.HardWall,
@@ -38,6 +40,22 @@ describe('parseArenaState', () => {
       /tiles/,
     ],
     ['an unknown tile value', JSON.stringify({ type: 'arena_state', size: 1, tiles: [7] }), /tile/],
+    ['a missing slot', JSON.stringify({ type: 'arena_state', size: 1, tiles: [0] }), /slot/],
+    [
+      'a slot above 3',
+      JSON.stringify({ type: 'arena_state', slot: 4, size: 1, tiles: [0] }),
+      /slot/,
+    ],
+    [
+      'a slot that is not whole',
+      JSON.stringify({ type: 'arena_state', slot: 1.5, size: 1, tiles: [0] }),
+      /slot/,
+    ],
+    [
+      'a slot as text',
+      JSON.stringify({ type: 'arena_state', slot: '1', size: 1, tiles: [0] }),
+      /slot/,
+    ],
   ])('rejects %s', (_name, text, error) => {
     expect(() => parseArenaState(text)).toThrow(error)
   })
@@ -65,7 +83,7 @@ describe('fetchArena', () => {
 
     lastSocket().receive(message)
 
-    await expect(promise).resolves.toEqual(parseArenaState(message))
+    await expect(promise).resolves.toEqual(parseArenaState(message).grid)
     expect(lastSocket().closed).toBe(true)
   })
 
