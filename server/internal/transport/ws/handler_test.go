@@ -99,6 +99,112 @@ func TestHandler_SendsTickFramesAfterArenaState(t *testing.T) {
 	}
 }
 
+// joinArena dials one client and reads its arena_state.
+func joinArena(ctx context.Context, t *testing.T, url string) (*websocket.Conn, ArenaState) {
+	t.Helper()
+	conn := dialArena(ctx, t, url)
+	var state ArenaState
+	require.NoError(t, wsjson.Read(ctx, conn, &state))
+	return conn, state
+}
+
+// sendCmd sends one command as a CMD frame.
+func sendCmd(ctx context.Context, t *testing.T, conn *websocket.Conn, c game.Command) {
+	t.Helper()
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, proto.AppendCmd(nil, c)))
+}
+
+// readTickUntil reads TICK frames until one satisfies done and returns it. It
+// fails if none does within a second (30 snapshots).
+func readTickUntil(ctx context.Context, t *testing.T, conn *websocket.Conn, done func(proto.Tick) bool) proto.Tick {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for {
+		typ, frame, err := conn.Read(ctx)
+		require.NoError(t, err, "no matching TICK arrived")
+		require.Equal(t, websocket.MessageBinary, typ)
+		var msg proto.Tick
+		require.NoError(t, proto.DecodeTick(frame, &msg))
+		if done(msg) {
+			return msg
+		}
+	}
+}
+
+// acked reports whether a TICK acknowledges seq.
+func acked(seq uint32) func(proto.Tick) bool {
+	return func(msg proto.Tick) bool { return msg.AckSeq == seq }
+}
+
+func TestHandler_CommandMovesThePlayer(t *testing.T) {
+	url, g := startArenaServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, state := joinArena(ctx, t, url)
+	spawn := game.SpawnPoint(g.Size, state.Slot) // slot 0: (1,1), and (2,1) is always free
+
+	sendCmd(ctx, t, conn, game.Command{Seq: 1, Dir: game.Right})
+
+	msg := readTickUntil(ctx, t, conn, acked(1))
+	p := msg.Players[0]
+	require.Equal(t, game.Right, p.Dir)
+	require.True(t, p.Progress > 0 || int(p.X) > spawn.X, "the player walks right: %+v", p)
+}
+
+func TestHandler_StaleSeqIsDropped(t *testing.T) {
+	// The arena never checks seq: each tick it pops one command, holds it and
+	// reports its seq as ackSeq. So the reader must drop every seq at or below
+	// the last one it pushed (PROTOCOL.md §2.1).
+	url, _ := startArenaServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _ := joinArena(ctx, t, url)
+
+	sendCmd(ctx, t, conn, game.Command{Seq: 5, Dir: game.Right})
+	sendCmd(ctx, t, conn, game.Command{Seq: 3, Dir: game.Down})
+	sendCmd(ctx, t, conn, game.Command{Seq: 5, Dir: game.Down}) // a duplicate
+
+	readTickUntil(ctx, t, conn, acked(5))
+	for range 10 { // ~330 ms: the arena has long consumed anything in the ring
+		msg := readTickUntil(ctx, t, conn, func(proto.Tick) bool { return true })
+		require.Equal(t, uint32(5), msg.AckSeq)
+		require.Equal(t, game.Right, msg.Players[0].Dir)
+	}
+}
+
+func TestHandler_InvalidFramesAreDropped(t *testing.T) {
+	// v0 drops a bad frame and keeps the connection. Closing for repeated
+	// offenses comes with rate limits (S&N §3.4).
+	url, _ := startArenaServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _ := joinArena(ctx, t, url)
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"hello"}`)))
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, []byte{0x7F})) // unknown type
+	sendCmd(ctx, t, conn, game.Command{Seq: 1, Dir: game.Right})
+
+	readTickUntil(ctx, t, conn, acked(1))
+}
+
+func TestHandler_OversizedFrameClosesTheConnection(t *testing.T) {
+	// S&N §3.4: frames are at most 1 KiB. The library enforces the limit and
+	// closes with 1009 "message too big".
+	url, _ := startArenaServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _ := joinArena(ctx, t, url)
+
+	_ = conn.Write(ctx, websocket.MessageBinary, make([]byte, 2048)) // may fail once the server closes
+
+	var err error
+	for err == nil { // skip the TICKs sent before the close
+		_, _, err = conn.Read(ctx)
+	}
+	require.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(err))
+}
+
 func TestHandler_FullArenaClosesTheConnection(t *testing.T) {
 	// The upgrade succeeds and then the server closes with 1013 "try again
 	// later": a browser sees a close code, but never an HTTP error status.

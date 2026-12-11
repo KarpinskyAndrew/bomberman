@@ -15,6 +15,10 @@ import (
 // that is slower than this is dropped (S&N §3.4).
 const writeTimeout = 2 * time.Second
 
+// maxFrameSize is the largest frame a client may send (S&N §3.4). A bigger
+// one closes the connection with 1009.
+const maxFrameSize = 1024
+
 // Handler seats every WebSocket client in one shared arena.
 type Handler struct {
 	arena *arena.Arena
@@ -52,6 +56,36 @@ func writeLoop(ctx context.Context, conn *websocket.Conn, seat *arena.Seat) erro
 	}
 }
 
+// readLoop reads the client's CMD frames and pushes their commands into the
+// seat's ring until ctx is cancelled or a read fails. It drops commands whose
+// seq is not newer than the last one it pushed (PROTOCOL.md §2.1).
+func readLoop(ctx context.Context, conn *websocket.Conn, seat *arena.Seat) error {
+	var lastSeq uint32
+
+	for {
+		typ, frame, err := conn.Read(ctx)
+		if err != nil {
+			return err // client gone, frame too big or ctx cancelled
+		}
+		if typ != websocket.MessageBinary {
+			continue // v0: drop it
+		}
+		cmds, n, err := proto.DecodeCmd(frame)
+		if err != nil {
+			continue // invalid frame: drop it the same way
+		}
+		for _, c := range cmds[:n] { // oldest first
+			if c.Seq <= lastSeq {
+				continue // a duplicate or an old command
+			}
+			if !seat.Push(c) {
+				break // ring full: the client sends faster than 1 command per tick
+			}
+			lastSeq = c.Seq
+		}
+	}
+}
+
 // ServeHTTP upgrades the request, joins the arena and sends arena_state with
 // the client's slot and the map from its Seat. The client keeps its seat until
 // it disconnects.
@@ -61,6 +95,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
+
+	conn.SetReadLimit(maxFrameSize)
 
 	seat, err := h.arena.Join(r.Context())
 	if err != nil {
@@ -75,9 +111,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return // the client is gone: the defers give the slot back and close
 	}
 
-	// Placeholder until the reader (6c): CloseRead reads and drops everything
-	// in the background, and its ctx is cancelled when the connection closes.
-	ctx, cancel := context.WithCancel(conn.CloseRead(r.Context()))
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
 	writerDone := make(chan struct{})
@@ -87,6 +121,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = writeLoop(ctx, conn, seat)
 	}()
 
-	<-ctx.Done() // client gone, or the writer failed
-	<-writerDone // wait: no goroutine outlives the handler
-}
+	_ = readLoop(ctx, conn, seat) // the reader runs on the handler goroutine
+	cancel()                      // reader done: stop the writer
+	<-writerDone                  // wait: no goroutine outlives the handler
+} // the deferred seat.Leave runs now: nothing touches the seat anymore
