@@ -75,7 +75,7 @@ func (a *Arena) Join(ctx context.Context) (*Seat, error) {
 	case res := <-reply:
 		if res.err == nil {
 			return &Seat{
-				slot: res.slot, inputs: res.inputs, out: res.out, arena: a}, nil
+				slot: res.slot, inputs: res.inputs, out: res.out, grid: res.grid, arena: a}, nil
 		}
 		return nil, res.err
 	case <-a.done:

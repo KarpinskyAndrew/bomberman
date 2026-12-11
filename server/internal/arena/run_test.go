@@ -141,6 +141,7 @@ func TestJoin_PlayerGetsSnapshots(t *testing.T) {
 	// The whole path through Run: Join, a command in the ring, ticks, a
 	// snapshot in the outbox that acknowledges the command.
 	a := newTestArena(t)
+	grid := a.round.Grid // read before Run: from then on round belongs to the arena goroutine
 	startRun(t, a)
 
 	ans := waitJoin(t, joinAsync(context.Background(), a))
@@ -148,6 +149,7 @@ func TestJoin_PlayerGetsSnapshots(t *testing.T) {
 	require.NoError(t, ans.err)
 	require.NotNil(t, ans.seat)
 	require.Equal(t, 0, ans.seat.Slot())
+	require.Equal(t, grid, ans.seat.Grid(), "the seat carries the arena's map")
 	require.True(t, ans.seat.Push(game.Command{Seq: 3, Dir: game.Right}))
 
 	deadline := time.After(time.Second) // 60 ticks; a snapshot comes every 2nd

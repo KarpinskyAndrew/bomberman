@@ -10,7 +10,7 @@ import (
 // seatOf builds the Seat that Join returns for res, so these tests can work
 // without Run: they join through handleControl and play the arena by hand.
 func seatOf(a *Arena, res joinResult) *Seat {
-	return &Seat{slot: res.slot, inputs: res.inputs, out: res.out, arena: a}
+	return &Seat{slot: res.slot, inputs: res.inputs, out: res.out, grid: res.grid, arena: a}
 }
 
 // handleNext lets the arena handle the next queued control message, the way
@@ -32,6 +32,27 @@ func TestSeat_Slot(t *testing.T) {
 	seat := seatOf(a, join(t, a))
 
 	require.Equal(t, 1, seat.Slot())
+}
+
+func TestSeat_GridIsTheArenasMap(t *testing.T) {
+	a := newTestArena(t)
+	want := a.round.Grid
+
+	seat := seatOf(a, join(t, a))
+
+	require.Equal(t, want, seat.Grid())
+}
+
+func TestSeat_GridIsACopy(t *testing.T) {
+	// Sprint 3: a bomb destroys a wall on the arena goroutine. A seat that
+	// joined earlier keeps the map it got, and nothing is shared between them.
+	a := newTestArena(t)
+	seat := seatOf(a, join(t, a))
+	want := seat.Grid()
+
+	a.round.Grid.Tiles[0] = game.Empty // the corner was a hard wall
+
+	require.Equal(t, want, seat.Grid())
 }
 
 func TestSeat_PushGoesIntoTheSlotsRing(t *testing.T) {

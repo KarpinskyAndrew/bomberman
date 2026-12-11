@@ -41,8 +41,10 @@ type joinRequest struct {
 	reply chan joinResult
 }
 
-// joinResult answers a joinRequest: the slot, its input ring and its outbox, or err.
+// joinResult answers a joinRequest: the slot, its input ring, its outbox and a
+// copy of the map, or err.
 type joinResult struct {
+	grid   game.Grid // copied on the arena goroutine, so the reader owns its copy
 	slot   int
 	inputs *inputRing
 	out    *outbox
@@ -130,7 +132,7 @@ func (a *Arena) join() joinResult {
 		}
 		a.round.Join(slot)
 		a.outboxes[slot] = newOutbox()
-		return joinResult{slot: slot, inputs: &a.inputs[slot], out: a.outboxes[slot]}
+		return joinResult{slot: slot, inputs: &a.inputs[slot], out: a.outboxes[slot], grid: a.round.Grid}
 	}
 
 	return joinResult{err: errArenaFull}

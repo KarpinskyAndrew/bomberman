@@ -7,7 +7,14 @@ type Seat struct {
 	slot   int
 	inputs *inputRing
 	out    *outbox
+	grid   game.Grid
 	arena  *Arena
+}
+
+// Grid returns the arena's map as it was when the player joined. It is the
+// seat's own copy, so the connection may read it while the arena runs.
+func (s *Seat) Grid() game.Grid {
+	return s.grid
 }
 
 // Slot returns the player's slot, 0 to game.MaxPlayers-1.
