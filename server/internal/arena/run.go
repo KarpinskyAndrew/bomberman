@@ -56,37 +56,29 @@ func (a *Arena) Run(ctx context.Context) {
 	}
 }
 
-// Join asks the arena for a free slot and returns it with its input ring and
-// outbox.
-func (a *Arena) Join(ctx context.Context) (joinResult, error) {
+// Join asks the arena for a free slot and returns the player's Seat.
+func (a *Arena) Join(ctx context.Context) (*Seat, error) {
 	reply := make(chan joinResult, 1) // buffer 1: the arena never blocks on the answer
 
 	// 1. Send the request. Giving up here is safe: no slot was taken.
 	select {
 	case a.control <- joinRequest{reply: reply}:
 	case <-ctx.Done():
-		return joinResult{}, ctx.Err()
+		return nil, ctx.Err()
 	case <-a.done:
-		return joinResult{}, errArenaStopped
+		return nil, errArenaStopped
 	}
 
 	// 2. Wait for the answer. No ctx here: the arena will take a slot for this
 	// request, and giving up now would leave it taken by nobody.
 	select {
 	case res := <-reply:
-		return res, res.err
+		if res.err == nil {
+			return &Seat{
+				slot: res.slot, inputs: res.inputs, out: res.out, arena: a}, nil
+		}
+		return nil, res.err
 	case <-a.done:
-		return joinResult{}, errArenaStopped
-	}
-}
-
-// Leave frees slot. Call it once, after the connection's reader has stopped
-// pushing into the slot's ring. It does not wait for the arena to handle it.
-// No ctx: a disconnecting client must still give its slot back. It returns
-// at once if the arena has stopped, as there is nothing left to leave.
-func (a *Arena) Leave(slot int) {
-	select {
-	case a.control <- leaveRequest{slot: slot}:
-	case <-a.done: // arena stopped: nothing left to leave
+		return nil, errArenaStopped
 	}
 }

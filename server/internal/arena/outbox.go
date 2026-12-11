@@ -45,10 +45,7 @@ func (o *outbox) put(frame []byte, ackSeq uint32) {
 }
 
 // take copies the pending frame into dst[:0] and returns it; ok is false when
-// nothing is pending. The writer calls it after a signal on ready.
-// It may find nothing: a wake-up can belong to a put whose frame an earlier
-// take already copied. dst is handed back either way, so the writer keeps its
-// buffer. The lock is held only for the copy, never while the writer sends.
+// nothing is pending.
 func (o *outbox) take(dst []byte) (out []byte, ok bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

@@ -109,8 +109,8 @@ func startRun(t *testing.T, a *Arena) {
 
 // joinAnswer is what one Join call returned.
 type joinAnswer struct {
-	res joinResult
-	err error
+	seat *Seat
+	err  error
 }
 
 // joinAsync calls Join on a new goroutine, the way a connection will, so the
@@ -118,8 +118,8 @@ type joinAnswer struct {
 func joinAsync(ctx context.Context, a *Arena) <-chan joinAnswer {
 	answer := make(chan joinAnswer, 1) // buffer 1: the goroutine never blocks, even after a failed test
 	go func() {
-		res, err := a.Join(ctx)
-		answer <- joinAnswer{res: res, err: err}
+		seat, err := a.Join(ctx)
+		answer <- joinAnswer{seat: seat, err: err}
 	}()
 	return answer
 }
@@ -146,16 +146,15 @@ func TestJoin_PlayerGetsSnapshots(t *testing.T) {
 	ans := waitJoin(t, joinAsync(context.Background(), a))
 
 	require.NoError(t, ans.err)
-	require.Equal(t, 0, ans.res.slot)
-	require.NotNil(t, ans.res.inputs)
-	require.NotNil(t, ans.res.out)
-	require.True(t, ans.res.inputs.push(game.Command{Seq: 3, Dir: game.Right}))
+	require.NotNil(t, ans.seat)
+	require.Equal(t, 0, ans.seat.Slot())
+	require.True(t, ans.seat.Push(game.Command{Seq: 3, Dir: game.Right}))
 
 	deadline := time.After(time.Second) // 60 ticks; a snapshot comes every 2nd
 	for {
 		select {
-		case <-ans.res.out.ready:
-			frame, ok := ans.res.out.take(nil)
+		case <-ans.seat.Ready():
+			frame, ok := ans.seat.Take(nil)
 			if !ok {
 				continue // a wake-up for a frame already taken
 			}
@@ -181,9 +180,11 @@ func TestJoin_EachPlayerGetsTheirOwnSlot(t *testing.T) {
 
 	require.NoError(t, first.err)
 	require.NoError(t, second.err)
-	require.Equal(t, 0, first.res.slot)
-	require.Equal(t, 1, second.res.slot)
-	require.NotSame(t, first.res.out, second.res.out)
+	require.NotNil(t, first.seat)
+	require.NotNil(t, second.seat)
+	require.Equal(t, 0, first.seat.Slot())
+	require.Equal(t, 1, second.seat.Slot())
+	require.NotSame(t, first.seat.out, second.seat.out)
 }
 
 func TestJoin_FullArena(t *testing.T) {
@@ -196,6 +197,7 @@ func TestJoin_FullArena(t *testing.T) {
 	ans := waitJoin(t, joinAsync(context.Background(), a))
 
 	require.ErrorIs(t, ans.err, errArenaFull)
+	require.Nil(t, ans.seat)
 }
 
 func TestJoin_AfterRunStopped(t *testing.T) {
@@ -228,26 +230,30 @@ func TestJoin_GivesUpBeforeSendingWhenCtxIsCancelled(t *testing.T) {
 	require.Len(t, a.control, cap(a.control), "the request was not sent")
 }
 
-func TestLeave_FreesTheSlot(t *testing.T) {
+func TestSeatLeave_FreesTheSlot(t *testing.T) {
 	// No sleep needed: the test sends the leave and then the join into the
 	// same channel, and a channel is FIFO, so Run always sees the leave first.
 	a := newTestArena(t)
 	startRun(t, a)
+	first := waitJoin(t, joinAsync(context.Background(), a))
+	require.NoError(t, first.err)
 	require.NoError(t, waitJoin(t, joinAsync(context.Background(), a)).err)
-	require.NoError(t, waitJoin(t, joinAsync(context.Background(), a)).err)
+	require.NotNil(t, first.seat)
 
-	a.Leave(0)
+	first.seat.Leave()
 	ans := waitJoin(t, joinAsync(context.Background(), a))
 
 	require.NoError(t, ans.err)
-	require.Equal(t, 0, ans.res.slot, "the slot Leave freed")
+	require.NotNil(t, ans.seat)
+	require.Equal(t, 0, ans.seat.Slot(), "the slot Leave freed")
 }
 
-func TestLeave_ReturnsWhenRunHasStopped(t *testing.T) {
+func TestSeatLeave_ReturnsWhenRunHasStopped(t *testing.T) {
 	// Nobody reads a.control anymore and its buffer is full, so the send can
 	// never happen: only a.done lets Leave return. With room in the buffer
 	// the send would succeed, and this test would pass without a.done.
 	a := newTestArena(t)
+	seat := seatOf(a, join(t, a)) // joined by hand before Run starts
 	ctx, cancel := context.WithCancel(context.Background())
 	go a.Run(ctx)
 	cancel()
@@ -258,7 +264,7 @@ func TestLeave_ReturnsWhenRunHasStopped(t *testing.T) {
 
 	returned := make(chan struct{})
 	go func() {
-		a.Leave(0)
+		seat.Leave()
 		close(returned)
 	}()
 
@@ -284,6 +290,7 @@ func TestJoin_WaitsForTheReplyOnceSent(t *testing.T) {
 
 	ans := waitJoin(t, answer)
 	require.NoError(t, ans.err)
-	require.Equal(t, 0, ans.res.slot)
-	require.Same(t, a.outboxes[0], ans.res.out)
+	require.NotNil(t, ans.seat)
+	require.Equal(t, 0, ans.seat.Slot())
+	require.Same(t, a.outboxes[0], ans.seat.out)
 }

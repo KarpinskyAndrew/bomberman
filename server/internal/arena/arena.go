@@ -53,6 +53,7 @@ type joinResult struct {
 // has stopped pushing into the slot's ring.
 type leaveRequest struct {
 	slot int
+	out  *outbox // the leaving seat's outbox: the arena frees slot only if it still has this one
 }
 
 // New returns an arena on grid g with no players.
@@ -155,7 +156,9 @@ func (a *Arena) handleControl(msg any) {
 	case joinRequest:
 		msg.reply <- a.join()
 	case leaveRequest:
-		a.leave(msg.slot)
+		if a.outboxes[msg.slot] == msg.out {
+			a.leave(msg.slot)
+		}
 	default:
 		panic(fmt.Sprintf("arena: unknown control message %T", msg))
 	}

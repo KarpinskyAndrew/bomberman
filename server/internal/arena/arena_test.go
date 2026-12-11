@@ -223,9 +223,10 @@ func TestControl_JoinTakesTheLowestFreeSlot(t *testing.T) {
 	require.True(t, a.round.Joined[1])
 }
 
-// leave sends a leaveRequest straight to handleControl. Leave has no reply.
+// leave sends a leaveRequest straight to handleControl, from the player who
+// holds slot now (its current outbox). Leave has no reply.
 func leave(a *Arena, slot int) {
-	a.handleControl(leaveRequest{slot: slot})
+	a.handleControl(leaveRequest{slot: slot, out: a.outboxes[slot]})
 }
 
 func TestControl_JoinReturnsTheSlotsRing(t *testing.T) {
@@ -326,6 +327,23 @@ func TestControl_LeaveDropsTheOutbox(t *testing.T) {
 	require.Nil(t, a.outboxes[0])
 	_, ok := old.take(nil)
 	require.False(t, ok, "no snapshot after leave")
+}
+
+func TestControl_StaleLeaveIsIgnored(t *testing.T) {
+	// Player A left slot 0 and player B got it. A second leave from A (a bug,
+	// a double cleanup) carries A's old outbox, not B's: it must not kick B out.
+	a := newTestArena(t)
+	oldOut := join(t, a).out
+	leave(a, 0)
+	b := join(t, a)
+	require.Equal(t, 0, b.slot)
+	require.True(t, b.inputs.push(game.Command{Seq: 1, Dir: game.Right}))
+
+	a.handleControl(leaveRequest{slot: 0, out: oldOut})
+
+	require.True(t, a.round.Joined[0])
+	require.Same(t, b.out, a.outboxes[0])
+	require.Equal(t, 1, a.inputs[0].len(), "B's command is still in the ring")
 }
 
 func TestControl_LeaveOfAnEmptySlotIsHarmless(t *testing.T) {
