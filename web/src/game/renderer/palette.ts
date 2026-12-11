@@ -22,4 +22,12 @@ export const PAL = {
     bottom: '#5a3824',
     mortar: '#432a1b',
   },
+  player: {
+    /** One colour per slot, P1 to P4. */
+    colors: ['#4da3ff', '#ff9a3c', '#47d16c', '#e46bd6'],
+    outline: '#0a0d17',
+    visor: '#0d1322',
+    eye: '#e9fbff',
+    shadow: 'rgba(0,0,0,.35)',
+  },
 } as const

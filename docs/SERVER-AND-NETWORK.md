@@ -102,6 +102,7 @@ Resulting perceived latency:
   internal/telemetry    OpenTelemetry setup (traces → collector, metrics → Prometheus exporter), Sentry, slog, pprof
 /web                    Vue app (see GUI-PLAN.md)
 /protocol               Protocol spec + golden binary test vectors (shared by Go & TS), buf workspace
+  testdata/codec/       Hand-written golden codec vectors (cmd.json, tick.json; PROTOCOL.md §5)
   testdata/rules/       Generated rule vectors for the TS prediction subset
   api/                  gRPC service definitions (bomberman/v1/*.proto), buf lint + breaking in CI
   events/               Domain event Protobuf schemas (Pub/Sub topic schemas, buf breaking in CI)
@@ -146,7 +147,7 @@ The simulation is **pure and deterministic**: `State + []Command → State' + []
   - Each case contains `{ grid, bombs, player, commands[], expected[] }`, where `expected` is the per-tick `{x, y, dir, progress, bombPlaced}` of the player.
   - Coverage: walking into walls, bombs and other players, turning mid-tile, holding vs. tapping, bomb capacity, a bomb on an occupied tile, and walking off the player's own fresh bomb.
   - **CI checks:** a Go test regenerates the vectors and fails if they differ from the committed files, so Go rule changes cannot ship without updated vectors. Vitest then replays every case through the TypeScript port and must match tick for tick.
-  - The golden vectors for the binary codec (§5.5) work the same way.
+  - The golden vectors for the binary codec (§5.5) are shared the same way, but written by hand from PROTOCOL.md rather than generated: a frame layout is a spec to check the codecs against, not an output of them.
 - **Rounds vs. matches:**
   - `internal/game` simulates **one round** (a pure state machine).
   - A small `internal/game/match` package holds the match logic: best-of-3 for ranked (round points, round wins, tiebreaks, forfeits), a single round for unrated, and match placement. It is pure and fully unit-tested.
@@ -160,33 +161,35 @@ Each arena is **one goroutine** that owns all of its state, so no locks are need
 
 ```go
 func (a *Arena) Run(ctx context.Context) {
-    const dt = time.Second / 60
-    next := time.Now()
+    defer close(a.done) // tells Join/Leave the arena is gone
+
+    start := time.Now()
+    var n int64 // ticks run since start
+    timer := time.NewTimer(time.Until(tickDue(start, 1)))
+    defer timer.Stop()
+
     for {
-        select {
+        select { // sleeps until one of the three is ready
         case <-ctx.Done():
             return
-        case ctl := <-a.control: // join, leave, ready, kick... (low frequency)
-            a.handleControl(ctl)
-            continue
-        default:
+        case msg := <-a.control: // join, leave, ready, kick... (low frequency)
+            a.handleControl(msg) // the timer keeps running toward the same due time
+        case <-timer.C:
+            a.tick() // pop ≤1 command per player (§6.2), Step, every 2nd tick put a snapshot into each outbox
+            n++
+            now := time.Now()
+            if tooFarBehind(now, tickDue(start, n)) { // > 5 ticks late: new schedule, record overrun
+                start, n = now, 0
+            }
+            timer.Reset(tickDue(start, n+1).Sub(now)) // negative = fire at once = catch up
         }
-
-        a.collectCommands()        // pop ≤1 command per player from its input buffer (§6.2)
-        events := a.sim.Step()     // deterministic step, events appended into a reused slice
-        a.publish(events)          // hand off to per-connection writers (non-blocking)
-
-        next = next.Add(dt)
-        if lag := time.Since(next); lag > 5*dt { // fell far behind: resync, record overrun
-            a.metrics.TickOverrun.Inc()
-            next = time.Now()
-        }
-        a.sleepUntil(next)         // timer-based, does not drift
     }
 }
 ```
 
-- **Fixed timestep** against an absolute schedule (`next += dt`), so the tick rate does not drift.
+- **Fixed timestep** against an absolute schedule: tick n is due at `start + n × 1 s / 60` (multiplied before dividing, so it does not drift even by the 0.67 ns that `time.Second/60` rounds off). A late tick makes the next wait shorter, and up to 5 ticks behind the loop catches up with quick ticks. `time.Ticker` is not used because it drops ticks when behind.
+- **One `select`** waits for shutdown, control messages and the timer together, so a join is handled while the arena waits for its next tick, not only between ticks.
+- **`Join(ctx)` → `*Seat`, `Seat.Leave()`** are how connection goroutines reach the arena: they send a request on `a.control` and only the arena goroutine changes state. `Join` may give up on `ctx` only *before* its request is sent; once sent, it waits for the reply (or `a.done`), so a cancelled join never leaves a slot taken by nobody. The `Seat` is the connection's whole view of the arena: `Slot()`, `Push(cmd)` for the reader, `Ready()` + `Take(buf)` for the writer, and `Leave()`. It holds its own ring and outbox pointers, so connection goroutines never read the arena's arrays. `Leave` takes no ctx (a disconnecting client must still free its slot) and returns at once if the arena has stopped. The leave request carries the seat's outbox, and the arena ignores it if the slot now has a different one, so a late second `Leave` cannot kick out the slot's next player.
 - Inputs arrive from connection reader goroutines into **per-player lock-free ring buffers** (SPSC). The arena never blocks on them.
 - **Broadcast:**
   - The shared snapshot body is encoded **once per tick per arena**.
@@ -213,6 +216,10 @@ Each connection has 2 goroutines:
 | **Reader** | Reads frames, validates them (size ≤ 1 KiB, known type, monotonic `seq`), applies rate limits and pushes commands into the player's input ring buffer. |
 | **Writer** | Drains the **coalescing outbox** and writes frames with a 2 s write deadline. |
 
+**Implementation** (`internal/transport/ws/handler.go`): after `Join` and the JSON `arena_state` (map + slot), the handler starts the writer goroutine and runs the reader on its own goroutine. Both share one cancellable context, so whichever ends first stops the other. When the reader returns, the handler cancels, waits for the writer, and only then gives the slot back with `Seat.Leave` (nothing pushes into the ring anymore). A full arena accepts the upgrade and closes with **1013** (`StatusTryAgainLater`), because a browser sees close codes but never the HTTP status of a failed handshake.
+
+- **v0 (sprint 2) reader:** frames over 1 KiB close the connection with 1009 (`SetReadLimit`). Text messages and invalid frames are dropped and the connection stays open. Closing for repeated offenses comes with the rate limits. The reader keeps the last `seq` it pushed and drops older and duplicate commands (PROTOCOL.md §2.1). If the ring is full, the command is dropped.
+
 **Coalescing outbox:**
 
 - The arena does not append to an unbounded queue. Each connection holds:
@@ -221,6 +228,11 @@ Each connection has 2 goroutines:
 - When the writer gets a chance, it sends **one frame** containing all pending events plus the latest snapshot.
 - A slow client therefore skips stale snapshots instead of building up lag.
 - If `pendingEvents` overflows (more than 64 KiB, roughly 2+ s of stall), the client is disconnected and resynced with a full state message when it reconnects.
+- **Implementation** (`internal/arena/outbox.go`): the outbox is the arena's hand-off point, like the input ring, so it lives in `internal/arena`, and the arena gives a **new** outbox to every join (a writer left from the slot's previous player never sees the next one's frames).
+  - `put(frame, ackSeq)` (arena): copies the shared frame into the outbox's own buffer, patches that player's `ackSeq` into the copy, and signals the writer through `ready`, a `chan struct{}` with a buffer of 1, with a non-blocking send. Many puts before a take leave one frame and one wake-up.
+  - `take(dst)` (writer): copies the frame into the writer's reused buffer and returns `ok=false` when nothing is pending (a wake-up whose frame an earlier take already copied).
+  - A `sync.Mutex` guards the buffer. It is held only for a copy of ≤ `proto.MaxTickSize` bytes, never while the writer sends, so the arena never waits on a slow socket. Steady state allocates nothing.
+  - **v0 (sprint 2)** has only the latest-snapshot slot. `pendingEvents` and the 64 KiB overflow disconnect come with in-game events (bombs).
 
 **Socket and runtime settings:**
 
@@ -249,7 +261,8 @@ There is no Colyseus-style framework in this design. Libraries handle the low-le
 |---|---|---|---|
 | WebSocket server (handshake, framing, ping, close) | `github.com/coder/websocket` | – | – |
 | HTTP routing, JWT | `gin-gonic/gin`, `golang-jwt/jwt` | Auth handshake on the socket (`AUTH` within 5 s) | ~100 lines Go |
-| Connection reader/writer, coalescing outbox, rate limits | – | `internal/transport/ws` (§3.4) | ~400 lines Go |
+| Connection reader/writer, rate limits | – | `internal/transport/ws` (§3.4) | ~400 lines Go |
+| Input rings, coalescing outbox | – | `internal/arena` (§3.4) | ~150 lines Go |
 | Binary codec | `encoding/binary` | `internal/proto` + `web/src/net/codec.ts`, golden vectors | ~400 Go + ~400 TS |
 | Control messages | `encoding/json` | Message structs and dispatch | ~300 lines Go |
 | Rooms / arenas / lobby | – | `internal/lobby`, `internal/arena` (game logic, needed with any framework) | ~800 lines Go |
@@ -306,14 +319,14 @@ type Conn interface {
 
 ## 5. Binary Protocol
 
-- All binary frames are **little-endian**. The first byte is the message type.
+- All binary frames are **little-endian**. The first byte is the message type. Its top bit gives the direction: `0x01`–`0x7F` client → server, `0x80`–`0xFF` server → client, and `0x00` is never used. Byte-level details are in [`/protocol/PROTOCOL.md`](../protocol/PROTOCOL.md).
 - **Protocol version** is sent in `AUTH`. On a mismatch the server closes the connection with code 4001 ("client outdated"), and the client reloads.
 
 ### 5.1 Client → Server (binary)
 
 | Type | Name | Layout | Size |
 |---|---|---|---|
-| `0x01` | `CMD` | `u8 count(1–3)`, then `count` × { `u32 seq`, `u8 bits` }, newest first | 6–16 B |
+| `0x01` | `CMD` | `u8 count(1–3)`, then `count` × { `u32 seq`, `u8 bits` }, newest first | 7–17 B (incl. the type byte) |
 | `0x02` | `PING` | `u32 clientTimeMs` | 5 B |
 
 `bits` layout:
@@ -343,7 +356,8 @@ The client sends **one `CMD` per client tick (60 Hz)**. On WebSocket `count = 1`
 ```
 u8 nPlayers
   per player (10 B): u8 slot, u8 x, u8 y, u8 dirMoving (dir 3 bits | moving 1 bit),
-                     u8 progress (0–255), u8 hp, u8 range, u8 bombCap,
+                     u8 progress (raw ticks into the step, 0..TicksPerTile−1),
+                     u8 hp, u8 range, u8 bombCap,
                      u8 bombsActive, u8 flags (alive, invuln, connected, ...)
 u8 nAliens
   per alien (8 B):   u16 id, u8 type, u8 x, u8 y, u8 dirMoving, u8 progress, u8 hpFlags
@@ -386,7 +400,7 @@ u8 nAliens
 |---|---|---|
 | Down: snapshot frames | ~120 B × 30/s | ≈ 190 B × 30 ≈ **5.7 KB/s** |
 | Down: event frames | ~20 B × ~10/s | ≈ **0.9 KB/s** |
-| Up: commands | 6 B × 60/s | ≈ 80 B × 60 ≈ **4.8 KB/s** |
+| Up: commands | 7 B × 60/s | ≈ 80 B × 60 ≈ **4.8 KB/s** |
 
 - That is under 100 kbit/s in each direction, which works on any connection, including mobile tethering.
 - Egress cost per player-hour is ≈ 24 MB.
@@ -394,7 +408,7 @@ u8 nAliens
 ### 5.5 Shared codec and tests
 
 - `/protocol/PROTOCOL.md` is the source of truth. The codecs are written by hand in Go (`internal/proto`) and TS (`web/src/net/codec.ts`).
-- `/protocol/testdata/*.bin` + `*.json` are **golden vectors**. Both test suites encode and decode them, so the Go and TS sides cannot drift apart.
+- `/protocol/testdata/codec/*.json` are **golden vectors**, one file per message type with the frame bytes as hex, written by hand from PROTOCOL.md (format in PROTOCOL.md §5). Each codec checks them for every direction it implements (Go: all; TS: encode `CMD`, decode and reject `TICK`), so the Go and TS sides cannot drift apart.
 - Fuzz tests run on the Go decoder (`go test -fuzz`) to harden it against malicious frames.
 
 ---

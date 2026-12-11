@@ -1,38 +1,44 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AlertBox from '@/components/common/AlertBox.vue'
-import GameCanvas from '@/components/game/GameCanvas.vue'
-import type { Grid } from '@/game/grid'
-import { fetchArena } from '@/net/arenaSocket'
-
-const MAP_SIZES = [15, 17, 21]
-const DEFAULT_SIZE = 17
+import { ArenaSession, type ArenaStatus } from '@/game/arenaSession'
 
 const { t } = useI18n()
-const route = useRoute()
+const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
 
-const requested = Number(route.query.size) // '21' for /arena/local?size=21
-const size = MAP_SIZES.includes(requested) ? requested : DEFAULT_SIZE
+// Reactive: the template shows a different part for each status.
+const status = ref<ArenaStatus>('connecting')
 
-// The map arrives later over the WebSocket: null until then.
-const grid = ref<Grid | null>(null)
-const failed = ref(false)
+// Deliberately NOT reactive: a plain variable. The session is an engine with
+// sockets, listeners and a frame loop; Vue must never wrap or watch it.
+let session: ArenaSession | null = null
 
-onMounted(async () => {
-  try {
-    grid.value = await fetchArena(size)
-  } catch {
-    failed.value = true
+onMounted(() => {
+  if (canvas.value === null) {
+    throw new Error('canvas not mounted')
   }
+  session = new ArenaSession(canvas.value, (next) => {
+    status.value = next // the only thing the engine tells Vue
+  })
+})
+
+onUnmounted(() => {
+  session?.close() // socket closed, keyboard off, no more frames
+  session = null
 })
 </script>
 
 <template>
   <h1>{{ t('arena.title') }}</h1>
-  <GameCanvas v-if="grid" :grid="grid" class="w-[480px] [image-rendering:pixelated]" />
-  <AlertBox v-else-if="failed" tone="err">{{ t('arena.unreachable') }}</AlertBox>
-  <p v-else>{{ t('arena.loading') }}</p>
+  <!-- v-show, not v-if: the canvas must exist from the start, the session draws on it -->
+  <canvas
+    v-show="status === 'playing'"
+    ref="canvas"
+    class="w-[480px] [image-rendering:pixelated]"
+  />
+  <p v-if="status === 'connecting'">{{ t('arena.loading') }}</p>
+  <AlertBox v-else-if="status === 'full'" tone="err">{{ t('arena.full') }}</AlertBox>
+  <AlertBox v-else-if="status === 'lost'" tone="err">{{ t('arena.lost') }}</AlertBox>
 </template>

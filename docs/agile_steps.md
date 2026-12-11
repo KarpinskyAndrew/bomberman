@@ -136,7 +136,7 @@ The rest of the account slice (store, service, Gin handler) is planned for **spr
   - Binary protocol v0: input command and snapshot codecs in Go and TS, golden vectors in `/protocol/testdata` (S&N §5.1, §5.2, §5.5). **Inputs carry a sequence number and snapshots carry the last processed one per player**, so prediction (sprint 6) needs no protocol change.
   - Client: keyboard input, render players from snapshots. No prediction or interpolation yet.
   - The game server can serve the built web app, so one port is enough.
-  - **Tunnel playtest:** a free quick tunnel (for example `cloudflared tunnel --url http://localhost:8080`) gives the local server a public HTTPS address for the length of a playtest. No account, no cloud setup. It works only while your PC is on, and it adds latency.
+  - **Tunnel playtest:** a free quick tunnel gives the local server a public HTTPS address for the length of a playtest. No account, no cloud setup. It works only while your PC is on, and it adds latency. Build the app (`npm run build` in `web/`), start the game server with it (`go run ./cmd/gameserver -web ../web/dist` in `server/`, port 8081), then `cloudflared tunnel --url http://localhost:8081` and send the printed `https://…trycloudflare.com` link.
   - An alpha tester group (3–8 friends) and a fixed weekly playtest slot (§4.1). Feedback goes into GitHub issues by hand until sprint 5.
   - Zero-allocation benchmark for the tick (`testing.AllocsPerRun`).
 - **Done when:** movement unit tests pass, codec golden vectors pass in Go **and** Vitest, and at least 2 people outside your home network walked around together.

@@ -532,6 +532,8 @@ The mockups in `docs/mockups/` come in two designs. Both use the same markup, co
 - `keydown`/`keyup` listeners go on `window` while `GameStage` is mounted. They are **ignored while focus is in an input field** or a modal is open.
 - `preventDefault()` is called on SPACE and arrow keys so the page does not scroll.
 - **Held-direction stack:** pressed directions are pushed onto a stack and removed on release. The top of the stack is the current direction, so the most recent key wins (spec §4.3).
+  - Implemented in `web/src/game/input.ts` (`KeyboardInput`): the stack holds key codes (`event.code`, so WASD stays put on every layout), a key that is already held is ignored (OS auto-repeat), and `onChange` fires only when the direction changes.
+  - **Sprint 2 (no prediction):** the client sends a `CMD` only when the held direction changes. The arena repeats the held command while its ring is empty, so this is enough, cannot overflow the ring, and a key pressed and released within one tick still holds for one tick (both commands land in the ring). Sprint 6 switches to one `CMD` per client sim tick for prediction; only the caller changes, not `KeyboardInput`.
 - **Bomb:** edge-triggered. A press sets the bomb bit in the **next client sim tick's** command. OS key-repeat events (`event.repeat`) are ignored.
 - **On `blur` or `visibilitychange`,** all keys are cleared, so the player does not keep walking after an alt-tab.
 - Key bindings come from the `settings` store. Defaults: Arrows + WASD for moving, SPACE for bombs, ESC for the menu.
