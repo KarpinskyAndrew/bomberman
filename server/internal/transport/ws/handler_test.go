@@ -10,6 +10,7 @@ import (
 
 	"github.com/KarpinskyAndrew/bomberman/server/internal/arena"
 	"github.com/KarpinskyAndrew/bomberman/server/internal/game"
+	"github.com/KarpinskyAndrew/bomberman/server/internal/proto"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/stretchr/testify/require"
@@ -65,6 +66,36 @@ func TestHandler_EachClientGetsTheMapAndItsOwnSlot(t *testing.T) {
 		require.Equal(t, slot, got.Slot, "client %d", slot)
 		require.Equal(t, g.Size, got.Size)
 		require.Equal(t, want.Tiles, got.Tiles, "every client gets the arena's map")
+	}
+}
+
+func TestHandler_SendsTickFramesAfterArenaState(t *testing.T) {
+	url, g := startArenaServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn := dialArena(ctx, t, url)
+	var state ArenaState
+	require.NoError(t, wsjson.Read(ctx, conn, &state))
+	spawn := game.SpawnPoint(g.Size, state.Slot)
+
+	// Two frames: the writer keeps sending, not just once. A snapshot comes
+	// every 2nd tick (33 ms), so a second per frame is plenty.
+	var prevTick uint32
+	for i := range 2 {
+		readCtx, cancelRead := context.WithTimeout(ctx, time.Second)
+		typ, frame, err := conn.Read(readCtx)
+		cancelRead()
+		require.NoError(t, err, "frame %d", i)
+
+		require.Equal(t, websocket.MessageBinary, typ)
+		var msg proto.Tick
+		require.NoError(t, proto.DecodeTick(frame, &msg))
+		require.Greater(t, msg.Tick, prevTick, "ticks go forward")
+		prevTick = msg.Tick
+		require.Len(t, msg.Players, 1, "only this client is in the arena")
+		require.Equal(t, uint8(state.Slot), msg.Players[0].Slot)
+		require.Equal(t, uint8(spawn.X), msg.Players[0].X, "standing on its spawn")
+		require.Equal(t, uint8(spawn.Y), msg.Players[0].Y)
 	}
 }
 
