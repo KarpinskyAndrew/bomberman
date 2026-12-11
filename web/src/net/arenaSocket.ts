@@ -61,35 +61,3 @@ export function parseArenaState(text: string): ArenaState {
 
   return { grid: { size, tiles }, slot }
 }
-
-/** The game server address on the page's own host; Vite (dev) or Caddy (prod) forwards it. */
-function arenaUrl(size: number): string {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${scheme}://${location.host}/play?size=${size}`
-}
-
-/**
- * Opens a WebSocket to the game server and resolves with the first map it sends.
- * Rejects if that message is not a valid arena_state, or if the connection ends
- * first (the browser always fires close after an error, so onerror is not needed).
- */
-export function fetchArena(size: number): Promise<Grid> {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(arenaUrl(size))
-
-    socket.onmessage = (event: { data: string }) => {
-      try {
-        resolve(parseArenaState(event.data).grid)
-      } catch (err) {
-        reject(err)
-      } finally {
-        socket.close()
-      }
-    }
-
-    // A Promise settles only once: after a resolve above, this reject does nothing.
-    socket.onclose = () => {
-      reject(new Error('arena socket closed before the map arrived'))
-    }
-  })
-}

@@ -13,6 +13,7 @@
   "arena": {
     "title": "Arena",
     "loading": "Loading the arena…",
-    "unreachable": "Could not reach the game server. Is it running?"
+    "full": "The arena is full: 4 players are already in. Try again in a moment.",
+    "lost": "Lost the connection to the game server. Reload the page to try again."
   }
 }

@@ -1,7 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchArena, parseArenaState } from '../arenaSocket'
+import { describe, expect, it } from 'vitest'
+import { parseArenaState } from '../arenaSocket'
 import { Tile } from '@/game/grid'
-import { FakeSocket, lastSocket } from './fakeSocket'
 
 // A 3x3 map: walls around one empty tile.
 const message = JSON.stringify({
@@ -58,49 +57,5 @@ describe('parseArenaState', () => {
     ],
   ])('rejects %s', (_name, text, error) => {
     expect(() => parseArenaState(text)).toThrow(error)
-  })
-})
-
-describe('fetchArena', () => {
-  beforeEach(() => {
-    FakeSocket.last = null
-    vi.stubGlobal('WebSocket', FakeSocket)
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
-  it('connects to /play on the page host with the size', () => {
-    void fetchArena(15)
-
-    // jsdom serves the test page from http://localhost:3000.
-    expect(lastSocket().url).toBe('ws://localhost:3000/play?size=15')
-  })
-
-  it('resolves with the grid from the first message and closes the socket', async () => {
-    const promise = fetchArena(3)
-
-    lastSocket().receive(message)
-
-    await expect(promise).resolves.toEqual(parseArenaState(message).grid)
-    expect(lastSocket().closed).toBe(true)
-  })
-
-  it('rejects when the message is not a valid arena state', async () => {
-    const promise = fetchArena(3)
-
-    lastSocket().receive('hello')
-
-    await expect(promise).rejects.toThrow(/not JSON/)
-    expect(lastSocket().closed).toBe(true)
-  })
-
-  it('rejects when the connection closes before a map arrives', async () => {
-    const promise = fetchArena(3)
-
-    lastSocket().drop()
-
-    await expect(promise).rejects.toThrow(/closed before/)
   })
 })
