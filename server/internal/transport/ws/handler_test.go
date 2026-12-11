@@ -205,6 +205,25 @@ func TestHandler_OversizedFrameClosesTheConnection(t *testing.T) {
 	require.Equal(t, websocket.StatusMessageTooBig, websocket.CloseStatus(err))
 }
 
+func TestHandler_DisconnectFreesTheSlot(t *testing.T) {
+	url, _ := startArenaServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	a, stateA := joinArena(ctx, t, url)
+	b, _ := joinArena(ctx, t, url)
+	require.Equal(t, 0, stateA.Slot)
+
+	require.NoError(t, a.Close(websocket.StatusNormalClosure, "bye"))
+
+	// No sleep: B's snapshots show when the arena has handled A's leave. A
+	// client that dialed before that could get slot 2 instead.
+	readTickUntil(ctx, t, b, func(msg proto.Tick) bool {
+		return len(msg.Players) == 1 && msg.Players[0].Slot == 1
+	})
+	_, stateC := joinArena(ctx, t, url)
+	require.Equal(t, 0, stateC.Slot, "the next client gets A's slot")
+}
+
 func TestHandler_FullArenaClosesTheConnection(t *testing.T) {
 	// The upgrade succeeds and then the server closes with 1013 "try again
 	// later": a browser sees a close code, but never an HTTP error status.
