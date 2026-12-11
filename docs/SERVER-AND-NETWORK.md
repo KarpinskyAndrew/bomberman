@@ -216,6 +216,10 @@ Each connection has 2 goroutines:
 | **Reader** | Reads frames, validates them (size ≤ 1 KiB, known type, monotonic `seq`), applies rate limits and pushes commands into the player's input ring buffer. |
 | **Writer** | Drains the **coalescing outbox** and writes frames with a 2 s write deadline. |
 
+**Implementation** (`internal/transport/ws/handler.go`): after `Join` and the JSON `arena_state` (map + slot), the handler starts the writer goroutine and runs the reader on its own goroutine. Both share one cancellable context, so whichever ends first stops the other. When the reader returns, the handler cancels, waits for the writer, and only then gives the slot back with `Seat.Leave` (nothing pushes into the ring anymore). A full arena accepts the upgrade and closes with **1013** (`StatusTryAgainLater`), because a browser sees close codes but never the HTTP status of a failed handshake.
+
+- **v0 (sprint 2) reader:** frames over 1 KiB close the connection with 1009 (`SetReadLimit`). Text messages and invalid frames are dropped and the connection stays open. Closing for repeated offenses comes with the rate limits. The reader keeps the last `seq` it pushed and drops older and duplicate commands (PROTOCOL.md §2.1). If the ring is full, the command is dropped.
+
 **Coalescing outbox:**
 
 - The arena does not append to an unbounded queue. Each connection holds:
