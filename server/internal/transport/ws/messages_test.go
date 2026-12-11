@@ -22,8 +22,9 @@ func TestNewArenaState(t *testing.T) {
 
 		require.NoError(t, err)
 
-		arenaState := NewArenaState(grid)
+		arenaState := NewArenaState(grid, 2)
 		require.Equal(t, "arena_state", arenaState.Type)
+		require.Equal(t, 2, arenaState.Slot)
 		require.Equal(t, 5, arenaState.Size)
 
 		require.Equal(t, []int{
@@ -33,7 +34,7 @@ func TestNewArenaState(t *testing.T) {
 			1, 0, 0, 2, 1,
 			1, 1, 1, 1, 1}, arenaState.Tiles)
 
-		want := `{"type":"arena_state","size":5,"tiles":[
+		want := `{"type":"arena_state","slot":2,"size":5,"tiles":[
 			1,1,1,1,1,
 			1,0,2,0,1,
 			1,2,1,0,1,

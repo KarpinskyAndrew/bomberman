@@ -1,43 +1,49 @@
 package ws
 
 import (
-	"math/rand/v2"
 	"net/http"
-	"strconv"
-	"time"
 
-	"github.com/KarpinskyAndrew/bomberman/server/internal/game"
+	"github.com/KarpinskyAndrew/bomberman/server/internal/arena"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
-const defaultMapSize = 17
-const defaultSoftwallPermille = 650
-const defaultPlayers = 1
+// Handler seats every WebSocket client in one shared arena.
+type Handler struct {
+	arena *arena.Arena
+}
 
-// Play upgrades the request to a WebSocket and sends a freshly generated map.
-func Play(w http.ResponseWriter, r *http.Request) {
+// NewHandler returns a Handler for arena a.
+func NewHandler(a *arena.Arena) *Handler {
+	return &Handler{arena: a}
+}
+
+// ServeHTTP upgrades the request, joins the arena and sends arena_state with
+// the client's slot and the map from its Seat. The client keeps its seat until
+// it disconnects.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
 
-	size, err := strconv.Atoi(r.URL.Query().Get("size"))
-	if err != nil || !game.ValidSize(size) {
-		size = defaultMapSize
+	seat, err := h.arena.Join(r.Context())
+	if err != nil {
+		// 1013: the browser sees it as event.code in onclose.
+		_ = conn.Close(websocket.StatusTryAgainLater, "arena full")
+		return
+	}
+	defer seat.Leave()
+
+	state := NewArenaState(seat.Grid(), seat.Slot())
+	if err := wsjson.Write(r.Context(), conn, state); err != nil {
+		return // the client is gone: the defers give the slot back and close
 	}
 
-	randSeed := time.Now().UnixNano()
-	rng := rand.New(rand.NewPCG(uint64(randSeed), 0))
+	// Placeholder until the reader (6c): CloseRead reads and drops everything
+	// in the background, and its ctx is cancelled when the connection closes.
 
-	mapConfig := game.MapConfig{Size: size, Players: defaultPlayers, SoftWallPermille: defaultSoftwallPermille}
-
-	grid := game.GenerateMap(mapConfig, rng)
-
-	if err := wsjson.Write(r.Context(), conn, NewArenaState(grid)); err != nil {
-		return // the deferred CloseNow cleans up
-	}
-
-	_ = conn.Close(websocket.StatusNormalClosure, "")
+	ctx := conn.CloseRead(r.Context())
+	<-ctx.Done()
 }
