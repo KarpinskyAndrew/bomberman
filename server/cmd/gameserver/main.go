@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/KarpinskyAndrew/bomberman/server/internal/arena"
 	"github.com/KarpinskyAndrew/bomberman/server/internal/game"
+	"github.com/KarpinskyAndrew/bomberman/server/internal/transport/static"
 	"github.com/KarpinskyAndrew/bomberman/server/internal/transport/ws"
 )
 
@@ -19,6 +22,10 @@ const (
 )
 
 func main() {
+	addr := flag.String("addr", ":8081", "address to listen on")
+	webDir := flag.String("web", "", "folder with the built web app (web/dist); empty: serve only /play, as with the Vite dev server")
+	flag.Parse()
+
 	seed := uint64(time.Now().UnixNano())
 	rng := rand.New(rand.NewPCG(seed, 0))
 	grid := game.GenerateMap(game.MapConfig{
@@ -32,7 +39,14 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /play", ws.NewHandler(a))
+	if *webDir != "" {
+		if _, err := os.Stat(*webDir + "/index.html"); err != nil {
+			log.Fatalf("-web %s: no built app there (run npm run build in web/): %v", *webDir, err)
+		}
+		mux.Handle("GET /", static.Handler(os.DirFS(*webDir))) // everything except /play
+		log.Printf("serving the web app from %s", *webDir)
+	}
 
-	log.Printf("gameserver listening on :8081 (map seed %d)", seed)
-	log.Fatal(http.ListenAndServe(":8081", mux))
+	log.Printf("gameserver listening on %s (map seed %d)", *addr, seed)
+	log.Fatal(http.ListenAndServe(*addr, mux))
 }
