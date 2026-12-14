@@ -1,80 +1,97 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import router from '@/router'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 import ArenaView from '../ArenaView.vue'
-import { Tile, type Grid } from '@/game/grid'
-import { fetchArena } from '@/net/arenaSocket'
-import { FakePen } from '@/game/renderer/__tests__/fakePen'
-import { TILE } from '@/game/renderer/tiles'
+import type { ArenaStatus } from '@/game/arenaSession'
 
-// Replace the real WebSocket call: these tests are about the page, not the network.
-vi.mock('@/net/arenaSocket', () => ({ fetchArena: vi.fn<typeof fetchArena>() }))
-
-/** An all-empty map of the given size; the page only cares that it draws it. */
-function emptyGrid(size: number): Grid {
-  return { size, tiles: Array<Tile>(size * size).fill(Tile.Empty) }
+/** What the fake ArenaSession remembers, so a test can play the session. */
+interface FakeSession {
+  canvas: HTMLCanvasElement
+  onStatus: (status: ArenaStatus) => void
+  close: Mock<() => void>
 }
 
-async function mountAt(url: string) {
-  await router.push(url)
-  return mount(ArenaView, { global: { plugins: [router] } })
+// vi.mock runs before the imports above, so the list it fills must be created
+// with vi.hoisted, which runs even earlier.
+const sessions = vi.hoisted((): FakeSession[] => [])
+
+// The page gets this class instead of the real ArenaSession: no socket, no drawing.
+vi.mock('@/game/arenaSession', () => ({
+  ArenaSession: class {
+    canvas: HTMLCanvasElement
+    onStatus: (status: ArenaStatus) => void
+    close = vi.fn<() => void>()
+
+    constructor(canvas: HTMLCanvasElement, onStatus: (status: ArenaStatus) => void) {
+      this.canvas = canvas
+      this.onStatus = onStatus
+      sessions.push(this)
+    }
+  },
+}))
+
+/** The one session the page started; fails if it started none or several. */
+function onlySession(): FakeSession {
+  expect(sessions).toHaveLength(1)
+  const session = sessions[0]
+  if (session === undefined) {
+    throw new Error('the page started no session')
+  }
+  return session
+}
+
+/** The session reports a new status; nextTick lets Vue update the page. */
+async function report(status: ArenaStatus): Promise<void> {
+  onlySession().onStatus(status)
+  await nextTick()
 }
 
 beforeEach(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-    new FakePen() as unknown as CanvasRenderingContext2D,
-  )
-  vi.mocked(fetchArena).mockImplementation((size) => Promise.resolve(emptyGrid(size)))
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.mocked(fetchArena).mockReset()
+  sessions.length = 0 // empty the list without replacing it: the mock holds this array
 })
 
 describe('ArenaView', () => {
-  it('shows a loading text until the map arrives', async () => {
-    vi.mocked(fetchArena).mockReturnValue(new Promise(() => {})) // never answers
+  it('starts a session on its own canvas when it mounts', () => {
+    const wrapper = mount(ArenaView)
 
-    const wrapper = await mountAt('/arena/local?size=17')
-    await flushPromises()
+    expect(onlySession().canvas).toBe(wrapper.get('canvas').element)
+  })
+
+  it('shows a loading text and hides the canvas until the game starts', () => {
+    const wrapper = mount(ArenaView)
 
     expect(wrapper.text()).toContain('Loading the arena')
-    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.get('canvas').isVisible()).toBe(false)
   })
 
-  it('draws the map the server sent', async () => {
-    const wrapper = await mountAt('/arena/local?size=21')
-    await flushPromises()
+  it('shows the arena when the game starts', async () => {
+    const wrapper = mount(ArenaView)
 
-    expect(wrapper.get('canvas').element.width).toBe(21 * TILE)
+    await report('playing')
+
     expect(wrapper.text()).not.toContain('Loading the arena')
+    expect(wrapper.get('canvas').isVisible()).toBe(true)
   })
 
-  it.each([15, 17, 21])('asks the server for a %i map when the url says so', async (size) => {
-    await mountAt('/arena/local?size=' + size)
+  it.each([
+    ['full', 'The arena is full'],
+    ['lost', 'Lost the connection'],
+  ] as const)('tells the player why the game ended: %s', async (status, text) => {
+    const wrapper = mount(ArenaView)
+    await report('playing')
 
-    expect(fetchArena).toHaveBeenCalledWith(size)
+    await report(status)
+
+    expect(wrapper.get('[role="alert"]').text()).toContain(text)
+    expect(wrapper.get('canvas').isVisible()).toBe(false)
   })
 
-  it.each(['', '?size=asd', '?size=0', '?size=-85', '?size=16', '?size=99'])(
-    'asks for the default 17 map when the url has "%s"',
-    async (query) => {
-      await mountAt('/arena/local' + query)
+  it('closes the session when the page goes away', () => {
+    const wrapper = mount(ArenaView)
 
-      expect(fetchArena).toHaveBeenCalledWith(17)
-    },
-  )
+    wrapper.unmount()
 
-  it('shows an error when the game server cannot be reached', async () => {
-    vi.mocked(fetchArena).mockRejectedValue(new Error('arena socket closed before the map arrived'))
-
-    const wrapper = await mountAt('/arena/local?size=17')
-    await flushPromises()
-
-    expect(wrapper.get('[role="alert"]').text()).toContain('Could not reach the game server')
-    expect(wrapper.find('canvas').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('Loading the arena')
+    expect(onlySession().close).toHaveBeenCalledOnce()
   })
 })

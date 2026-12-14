@@ -11,16 +11,15 @@ type MapConfig struct {
 	SoftWallPermille int // 650 = 65 %
 }
 
-// SpawnPoints returns the spawn tile for each player slot (Spec §4.1).
-// Slots are P1 (1,1), P2 (E,1), P3 (1,E), P4 (E,E) with E = size−2;
-// with 2 players P2 takes the opposite corner (E,E). players must be 1–4.
-func SpawnPoints(size, players int) []Point {
+// SpawnPoint returns slot's spawn tile (Spec §4.1): P1 (1,1) top left,
+// P2 (E,E) bottom right, P3 (E,1) top right, P4 (1,E) bottom left, with
+// E = size−2. Slots fill in this order, so two players always start in
+// opposite corners.
+func SpawnPoint(size, slot int) Point {
 	e := size - 2
-	corners := []Point{{1, 1}, {e, 1}, {1, e}, {e, e}}
-	if players == 2 {
-		return []Point{corners[0], corners[3]}
-	}
-	return corners[:players]
+	corners := [MaxPlayers]Point{{1, 1}, {e, e}, {e, 1}, {1, e}}
+
+	return corners[slot]
 }
 
 // safeZone returns the spawn tile and its two L neighbours, which point
@@ -42,8 +41,8 @@ func GenerateMap(cfg MapConfig, rng *rand.Rand) Grid {
 	last := cfg.Size - 1
 
 	var safe [MaxSize * MaxSize]bool
-	for _, s := range SpawnPoints(cfg.Size, 4) {
-		for _, p := range safeZone(s) {
+	for slot := range MaxPlayers {
+		for _, p := range safeZone(SpawnPoint(cfg.Size, slot)) {
 			safe[index(p)] = true
 		}
 	}

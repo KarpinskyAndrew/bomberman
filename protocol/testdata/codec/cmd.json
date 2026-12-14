@@ -1,0 +1,59 @@
+{
+  "valid": [
+    {
+      "name": "the §2 example",
+      "hex": "01 01 02 01 00 00 0c",
+      "cmds": [{ "seq": 258, "dir": 4, "bomb": true }]
+    },
+
+    {
+      "name": "nothing held",
+      "hex": "01 01 00 00 00 00 00",
+      "cmds": [{ "seq": 0, "dir": 0, "bomb": false }]
+    },
+
+    {
+      "name": "up",
+      "hex": "01 01 01020304 01",
+      "cmds": [{ "seq": 67305985, "dir": 1, "bomb": false }]
+    },
+
+    {
+      "name": "bomb only",
+      "hex": "01 01 07 00 00 00 08",
+      "cmds": [{ "seq": 7, "dir": 0, "bomb": true }]
+    },
+
+    {
+      "name": "one frame, three commands, newest first",
+      "hex": "01 03 0A 00 00 00 0C 09 00 00 00 04 08 00 00 00 00",
+      "cmds": [
+        { "seq": 10, "dir": 4, "bomb": true },
+        { "seq": 9, "dir": 4, "bomb": false },
+        { "seq": 8, "dir": 0, "bomb": false }
+      ]
+    }
+  ],
+  "invalid": [
+    { "name": "empty", "hex": "" },
+    { "name": "only the type", "hex": "01" },
+    { "name": "type 0x00 (never used)", "hex": "00 01 00 00 00 00 00" },
+    { "name": "server type TICK from a client", "hex": "80 01 00 00 00 00 00" },
+    { "name": "unknown client type 0x02", "hex": "02 01 00 00 00 00 00" },
+
+    { "name": "count 0", "hex": "01 00" },
+    { "name": "count 4, all four commands present", "hex": "01 04 04 00 00 00 00 03 00 00 00 00 02 00 00 00 00 01 00 00 00 00" },
+    { "name": "count 2 but one command follows", "hex": "01 02 01 00 00 00 00" },
+    { "name": "seq cut short", "hex": "01 01 01 00 00" },
+    { "name": "bits missing", "hex": "01 01 01 00 00 00" },
+    { "name": "one byte too long", "hex": "01 01 01 00 00 00 00 00" },
+
+    { "name": "direction 5", "hex": "01 01 00 00 00 00 05" },
+    { "name": "direction 7", "hex": "01 01 00 00 00 00 07" },
+    { "name": "direction 5 with bomb", "hex": "01 01 00 00 00 00 0d" },
+    { "name": "reserved bit 4", "hex": "01 01 00 00 00 00 10" },
+    { "name": "reserved bit 7", "hex": "01 01 00 00 00 00 80" },
+    { "name": "bad direction in the oldest of two commands", "hex": "01 02 02 00 00 00 04 01 00 00 00 05" },
+    { "name": "reserved bit in the oldest of three commands", "hex": "01 03 03 00 00 00 04 02 00 00 00 04 01 00 00 00 14" }
+  ]
+}

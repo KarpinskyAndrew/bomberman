@@ -33,22 +33,24 @@ func requireSafeZone(t *testing.T, g Grid, topLeftX, topLeftY int) {
 	}
 }
 
-func TestSpawnPoints(t *testing.T) {
+func TestSpawnPoint(t *testing.T) {
 	tests := []struct {
-		name    string
-		size    int
-		players int
-		want    []Point
+		name string
+		size int
+		slot int
+		want Point
 	}{
-		{"small solo", 15, 1, []Point{{1, 1}}},
-		{"small duel opposite corners", 15, 2, []Point{{1, 1}, {13, 13}}},
-		{"medium three players", 17, 3, []Point{{1, 1}, {15, 1}, {1, 15}}},
-		{"large four", 21, 4, []Point{{1, 1}, {19, 1}, {1, 19}, {19, 19}}},
+		{"P1 top left", 15, 0, Point{1, 1}},
+		{"P2 bottom right, opposite P1", 15, 1, Point{13, 13}},
+		{"P3 top right", 15, 2, Point{13, 1}},
+		{"P4 bottom left", 15, 3, Point{1, 13}},
+		{"medium far corner", 17, 1, Point{15, 15}},
+		{"large far corner", 21, 1, Point{19, 19}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, SpawnPoints(tt.size, tt.players))
+			require.Equal(t, tt.want, SpawnPoint(tt.size, tt.slot))
 		})
 	}
 }

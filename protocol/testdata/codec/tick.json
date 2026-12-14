@@ -1,0 +1,115 @@
+{
+  "valid": [
+    {
+      "name": "the §3 example",
+      "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01  00",
+      "tick": 2,
+      "ackSeq": 5,
+      "players": [
+        { "slot": 0, "x": 1, "y": 1, "dir": 4, "progress": 3,
+          "hp": 3, "range": 2, "bombCap": 1, "bombsActive": 0, "flags": 1 }
+      ]
+    },
+
+    {
+      "name": "no players",
+      "hex": "80  08 00 00 00  0A 00 00 00  01  00  00",
+      "tick": 8,
+      "ackSeq": 10,
+      "players": []
+    },
+
+    {
+      "name": "tick and ackSeq: every byte different",
+      "hex": "80  10 20 30 40  04 03 02 01  01  00  00",
+      "tick": 1076895760,
+      "ackSeq": 16909060,
+      "players": []
+    },
+
+    {
+      "name": "a standing player facing right",
+      "hex": "80  02 00 00 00  05 00 00 00  01  01  00 03 03 04 00  03 02 01 00 01  00",
+      "tick": 2,
+      "ackSeq": 5,
+      "players": [
+        { "slot": 0, "x": 3, "y": 3, "dir": 4, "progress": 0,
+          "hp": 3, "range": 2, "bombCap": 1, "bombsActive": 0, "flags": 1 }
+      ]
+    },
+
+    {
+      "name": "a player who never moved: dir 0",
+      "hex": "80  02 00 00 00  05 00 00 00  01  01  01 01 01 00 00  03 02 01 00 01  00",
+      "tick": 2,
+      "ackSeq": 5,
+      "players": [
+        { "slot": 1, "x": 1, "y": 1, "dir": 0, "progress": 0,
+          "hp": 3, "range": 2, "bombCap": 1, "bombsActive": 0, "flags": 1 }
+      ]
+    },
+
+    {
+      "name": "each player field with a different value",
+      "hex": "80  04 00 00 00  06 00 00 00  01  01  01 03 02 0C 08  06 07 0A 05 04  00",
+      "tick": 4,
+      "ackSeq": 6,
+      "players": [
+        { "slot": 1, "x": 3, "y": 2, "dir": 4, "progress": 8,
+          "hp": 6, "range": 7, "bombCap": 10, "bombsActive": 5, "flags": 4 }
+      ]
+    },
+
+    {
+      "name": "two players with a gap in the slots",
+      "hex": "80  04 00 00 00  06 00 00 00  01  02  00 01 01 09 04  03 02 01 01 00  02 03 02 0C 08  06 07 0A 05 04  00",
+      "tick": 4,
+      "ackSeq": 6,
+      "players": [
+        { "slot": 0, "x": 1, "y": 1, "dir": 1, "progress": 4,
+          "hp": 3, "range": 2, "bombCap": 1, "bombsActive": 1, "flags": 0 },
+        { "slot": 2, "x": 3, "y": 2, "dir": 4, "progress": 8,
+          "hp": 6, "range": 7, "bombCap": 10, "bombsActive": 5, "flags": 4 }
+      ]
+    }
+  ],
+
+  "invalid": [
+    { "name": "empty", "hex": "" },
+    { "name": "only the type", "hex": "80" },
+    { "name": "header cut short: 9 bytes", "hex": "80  02 00 00 00  05 00 00 00" },
+    { "name": "no players, nAliens missing: 11 bytes", "hex": "80  02 00 00 00  05 00 00 00  01  00" },
+    { "name": "type 0x00 (never used)", "hex": "00  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "client type CMD", "hex": "01  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "unknown server type 0x81", "hex": "81  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01  00" },
+
+    { "name": "nAliens missing: 21 bytes", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01" },
+    { "name": "one byte too long: 23 bytes", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01  00  00" },
+    { "name": "nPlayers 0 but one record follows", "hex": "80  02 00 00 00  05 00 00 00  01  00  00 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "nPlayers 2 but one record follows", "hex": "80  02 00 00 00  05 00 00 00  01  02  00 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "nPlayers 5 with five records", "hex": "80  00 00 00 00  00 00 00 00  01  05  00 01 01 00 00  03 02 01 00 01  01 01 01 00 00  03 02 01 00 01  02 01 01 00 00  03 02 01 00 01  03 01 01 00 00  03 02 01 00 01  04 01 01 00 00  03 02 01 00 01  00" },
+
+    { "name": "flags 0: no snapshot", "hex": "80  02 00 00 00  05 00 00 00  00  01  00 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "flags: events bit (reserved in v0)", "hex": "80  02 00 00 00  05 00 00 00  03  01  00 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "flags: reserved bit 7", "hex": "80  02 00 00 00  05 00 00 00  81  01  00 01 01 0C 03  03 02 01 00 01  00" },
+
+    { "name": "slot 4", "hex": "80  02 00 00 00  05 00 00 00  01  01  04 01 01 0C 03  03 02 01 00 01  00" },
+    { "name": "slots out of order", "hex": "80  00 00 00 00  00 00 00 00  01  02  01 01 01 00 00  03 02 01 00 01  00 13 13 00 00  03 02 01 00 01  00" },
+    { "name": "same slot twice", "hex": "80  00 00 00 00  00 00 00 00  01  02  02 01 01 00 00  03 02 01 00 01  02 13 13 00 00  03 02 01 00 01  00" },
+
+    { "name": "direction 5", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0D 03  03 02 01 00 01  00" },
+    { "name": "direction 7", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0F 03  03 02 01 00 01  00" },
+    { "name": "dirMoving reserved bit 4", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 1C 03  03 02 01 00 01  00" },
+    { "name": "dirMoving reserved bit 7", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 8C 03  03 02 01 00 01  00" },
+    { "name": "moving bit with progress 0", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 00  03 02 01 00 01  00" },
+    { "name": "progress 3 without the moving bit", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 04 03  03 02 01 00 01  00" },
+    { "name": "moving with direction none", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 08 03  03 02 01 00 01  00" },
+    { "name": "progress 9 = TicksPerTile", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 09  03 02 01 00 01  00" },
+    { "name": "progress 255", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C FF  03 02 01 00 01  00" },
+
+    { "name": "player flags reserved bit 3", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 09  00" },
+    { "name": "player flags reserved bit 7", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 81  00" },
+    { "name": "nAliens 1 (always 0 in v0)", "hex": "80  02 00 00 00  05 00 00 00  01  01  00 01 01 0C 03  03 02 01 00 01  01" },
+    { "name": "bad direction in the second player", "hex": "80  00 00 00 00  00 00 00 00  01  02  00 01 01 0C 03  03 02 01 00 01  01 13 13 0D 03  03 02 01 00 01  00" }
+  ]
+}
